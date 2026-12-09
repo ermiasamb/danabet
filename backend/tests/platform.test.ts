@@ -1,0 +1,282 @@
+import { describe, it, expect, beforeEach } from "vitest";
+import { authenticator } from "otplib";
+import { db, initDb } from "../src/db";
+import { ensureSeeded } from "../prisma/seed";
+import * as authSvc from "../src/modules/auth/auth.service";
+import * as ledgerSvc from "../src/modules/wallet/ledger.service";
+import * as paymentsSvc from "../src/modules/payments/payments.service";
+import * as bingoSvc from "../src/modules/bingo/bingo.service";
+import * as slotSvc from "../src/modules/games/slot.service";
+
+describe("Danabet Core Platform Tests", () => {
+  beforeEach(async () => {
+    process.env.APP_ENV = "test";
+    process.env.JWT_ACCESS_SECRET = "test-access-secret-1234567890";
+    process.env.JWT_REFRESH_SECRET = "test-refresh-secret-1234567890";
+    initDb(":memory:");
+    await ensureSeeded();
+  });
+
+  it("enforces 18+ age gate and normalizes Ethiopian phone numbers", async () => {
+    await expect(
+      authSvc.registerPlayer({ phone: "0912345678", password: "Password1", ageConfirmed: false }),
+    ).rejects.toThrow(/18\+/);
+
+    const reg = await authSvc.registerPlayer({
+      phone: "0912345678",
+      password: "Password1",
+      ageConfirmed: true,
+      language: "am",
+    });
+    expect(reg.user.phone).toBe("+251912345678");
+    expect(reg.user.language).toBe("am");
+  });
+
+  it("enforces double-entry ledger zero-sum, non-negative balance, idempotency, and append-only triggers", async () => {
+    const reg = await authSvc.registerPlayer({ phone: "0912000001", password: "Password1", ageConfirmed: true });
+    const uid = reg.user.id;
+
+    // Credit 100 ETB (10000 santim) idempotently twice -> only credited once
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: "dep-idem-1",
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 10000 },
+        { accountCode: ledgerSvc.userAccountCode(uid), direction: "CREDIT", amount: 10000 },
+      ],
+    });
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: "dep-idem-1",
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 10000 },
+        { accountCode: ledgerSvc.userAccountCode(uid), direction: "CREDIT", amount: 10000 },
+      ],
+    });
+    const w = await ledgerSvc.getWallet(uid);
+    expect(w.balance).toBe(10000);
+
+    // Overdraw must fail
+    await expect(
+      ledgerSvc.postTransaction({
+        type: "bet",
+        idempotencyKey: "overdraw-1",
+        entries: [
+          { accountCode: ledgerSvc.userAccountCode(uid), direction: "DEBIT", amount: 15000 },
+          { accountCode: ledgerSvc.HOUSE_REVENUE, direction: "CREDIT", amount: 15000 },
+        ],
+      }),
+    ).rejects.toThrow(/Insufficient/);
+
+    // Append-only trigger blocks UPDATE / DELETE on LedgerEntry
+    expect(() => db().prepare("UPDATE LedgerEntry SET amount = 999999").run()).toThrow(/append-only/);
+    expect(() => db().prepare("DELETE FROM LedgerEntry").run()).toThrow(/append-only/);
+
+    const zero = await ledgerSvc.verifyZeroSum();
+    expect(zero.balanced).toBe(true);
+    const drift = await ledgerSvc.verifyWalletDrift(uid);
+    expect(drift.ok).toBe(true);
+  });
+
+  it("supports staff 2FA TOTP login enforcement", async () => {
+    const login = await authSvc.loginStaff("admin@danabet.et", "Admin123!");
+    const setup = await authSvc.setupStaffTotp(login.staff.id);
+    const code = authenticator.generate(setup.secret);
+    await authSvc.enableStaffTotp(login.staff.id, code);
+
+    await expect(authSvc.loginStaff("admin@danabet.et", "Admin123!")).rejects.toThrow(/TOTP/);
+    const ok = await authSvc.loginStaff("admin@danabet.et", "Admin123!", authenticator.generate(setup.secret));
+    expect(ok.staff.totpEnabled).toBe(true);
+  });
+
+  it("runs full manual agent deposit + withdrawal cycle and computes agent settlement math", async () => {
+    const p = await authSvc.registerPlayer({ phone: "0922334455", password: "Password1", ageConfirmed: true });
+    // Upgrade KYC so player can withdraw >= 1,000 ETB
+    db().prepare("UPDATE User SET kycLevel = 1 WHERE id = ?").run(p.user.id);
+
+    const dep = (await paymentsSvc.createDepositRequest(p.user.id, "telebirr", 200000)) as {
+      id: string;
+      agentId: string;
+    };
+    await paymentsSvc.submitDepositProof(dep.id, p.user.id, "TB-TX-998877");
+    // Duplicate bank ref rejected
+    const dep2 = (await paymentsSvc.createDepositRequest(p.user.id, "telebirr", 10000)) as { id: string };
+    await expect(paymentsSvc.submitDepositProof(dep2.id, p.user.id, "TB-TX-998877")).rejects.toThrow(/already submitted/);
+
+    const agentLogin = await authSvc.loginStaff("agent1@danabet.et", "Agent123!");
+    await paymentsSvc.verifyDeposit({
+      depositId: dep.id,
+      actorId: agentLogin.staff.id,
+      actorRole: "agent",
+      agentId: agentLogin.staff.agentId,
+      action: "confirm",
+    });
+
+    const wAfterDep = await ledgerSvc.getWallet(p.user.id);
+    expect(wAfterDep.balance).toBe(200000); // 2,000 ETB
+
+    // Withdrawal 500 ETB (50,000 santim)
+    const wr = (await paymentsSvc.createWithdrawalRequest({
+      userId: p.user.id,
+      amount: 50000,
+      destinationProvider: "telebirr",
+      destinationAccount: "0922334455",
+      destinationName: "Abebe Bikila",
+      idempotencyKey: "wr-test-1",
+    })) as { id: string };
+
+    expect((await ledgerSvc.getWallet(p.user.id)).lockedBalance).toBe(50000);
+
+    const adminLogin = await authSvc.loginStaff("admin@danabet.et", "Admin123!");
+    await paymentsSvc.approveOrRejectWithdrawal({
+      withdrawalId: wr.id,
+      adminId: adminLogin.staff.id,
+      action: "approve",
+      assignAgentId: dep.agentId,
+    });
+    await paymentsSvc.markWithdrawalPaid({
+      withdrawalId: wr.id,
+      actorId: agentLogin.staff.id,
+      actorRole: "agent",
+      agentId: agentLogin.staff.agentId,
+      payoutReference: "TB-PAY-4455",
+    });
+
+    const wFinal = await ledgerSvc.getWallet(p.user.id);
+    expect(wFinal.balance).toBe(150000);
+    expect(wFinal.lockedBalance).toBe(0);
+
+    // Settlement formula: (200000 - 5% = 190000) - (50000 + 2% = 51000) = 139000 santim
+    const summary = await paymentsSvc.computeAgentSettlementSummary(
+      dep.agentId,
+      new Date(Date.now() - 3600_000),
+      new Date(Date.now() + 3600_000),
+    );
+    expect(summary.depositsCollected).toBe(200000);
+    expect(summary.depositCommission).toBe(10000);
+    expect(summary.withdrawalsPaid).toBe(50000);
+    expect(summary.withdrawalCommission).toBe(1000);
+    expect(summary.owedToCompany).toBe(139000);
+  });
+
+  it("plays a complete Bingo round with ties/remainders and drains round pool to zero", async () => {
+    const p1 = await authSvc.registerPlayer({ phone: "0933000001", password: "Password1", ageConfirmed: true });
+    const p2 = await authSvc.registerPlayer({ phone: "0933000002", password: "Password1", ageConfirmed: true });
+    for (const u of [p1.user.id, p2.user.id]) {
+      await ledgerSvc.postTransaction({
+        type: "deposit",
+        idempotencyKey: `fund-${u}`,
+        entries: [
+          { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 50000 },
+          { accountCode: ledgerSvc.userAccountCode(u), direction: "CREDIT", amount: 50000 },
+        ],
+      });
+    }
+
+    const lobby = db().prepare("SELECT id FROM BingoRound WHERE status='lobby' LIMIT 1").get() as { id: string };
+    await bingoSvc.buyCards(lobby.id, p1.user.id, 3, "buy-p1");
+    await bingoSvc.buyCards(lobby.id, p2.user.id, 2, "buy-p2");
+    await bingoSvc.startDrawing(lobby.id);
+
+    for (let i = 0; i < 75; i++) {
+      const r = db().prepare("SELECT status FROM BingoRound WHERE id = ?").get(lobby.id) as { status: string };
+      if (r.status === "settled") break;
+      await bingoSvc.drawNext(lobby.id);
+    }
+
+    const roundAfter = db().prepare("SELECT status, pool FROM BingoRound WHERE id = ?").get(lobby.id) as {
+      status: string;
+      pool: number;
+    };
+    expect(roundAfter.status).toBe("settled");
+    expect(roundAfter.pool).toBe(0);
+
+    // Round pool ledger account must sum to exactly 0
+    const poolAcc = db()
+      .prepare("SELECT id FROM LedgerAccount WHERE code = ?")
+      .get(ledgerSvc.roundPoolCode(lobby.id)) as { id: string };
+    const poolBal = db()
+      .prepare("SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS bal FROM LedgerEntry WHERE accountId = ?")
+      .get(poolAcc.id) as { bal: number };
+    expect(poolBal.bal).toBe(0);
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
+  });
+
+  it("keeps demo slot isolated from real ledger and verifies MockAggregator HMAC idempotency", async () => {
+    const p = await authSvc.registerPlayer({ phone: "0944000001", password: "Password1", ageConfirmed: true });
+    const realBefore = (await ledgerSvc.getWallet(p.user.id)).balance;
+    expect(realBefore).toBe(0);
+
+    const spin = await slotSvc.spinDemoSlot(p.user.id, 1000);
+    expect(spin.mode).toBe("DEMO");
+    expect((await ledgerSvc.getWallet(p.user.id)).balance).toBe(0);
+
+    // Real-money provider callback flow
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: `fund-slot-${p.user.id}`,
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 20000 },
+        { accountCode: ledgerSvc.userAccountCode(p.user.id), direction: "CREDIT", amount: 20000 },
+      ],
+    });
+    const session = await slotSvc.launchGameSession("axum-crown-real", p.user.id, "real");
+
+    const betPayload = {
+      action: "bet" as const,
+      userId: p.user.id,
+      sessionToken: session.token,
+      roundId: "ext-round-1",
+      providerTxId: "ext-tx-1",
+      amount: 5000,
+    };
+    expect(slotSvc.verifyProviderSignature(JSON.stringify(betPayload), "bad-sig")).toBe(false);
+    const sig = slotSvc.signProviderPayload(JSON.stringify(betPayload));
+    expect(slotSvc.verifyProviderSignature(JSON.stringify(betPayload), sig)).toBe(true);
+
+    const res1 = await slotSvc.handleSeamlessCallback(betPayload);
+    const res2 = await slotSvc.handleSeamlessCallback(betPayload); // duplicate tx id
+    expect(res1.balance).toBe(15000);
+    expect(res2.replayed).toBe(true);
+    expect(res2.balance).toBe(15000);
+  });
+
+  it("seeds super_admin, enforces DB-backed RBAC permissions, and supports staff login permissions", async () => {
+    const sa = await authSvc.loginStaff("superadmin@danabet.et", "SuperAdmin123!");
+    expect(sa.staff.role).toBe("super_admin");
+    expect(sa.staff.permissions).toContain("*");
+
+    const adm = await authSvc.loginStaff("admin@danabet.et", "Admin123!");
+    expect(adm.staff.role).toBe("admin");
+    expect(adm.staff.permissions).toContain("withdrawal.approve");
+    expect(adm.staff.permissions).not.toContain("rbac.manage");
+
+    const sup = await authSvc.loginStaff("support@danabet.et", "Support123!");
+    expect(sup.staff.role).toBe("support");
+    expect(sup.staff.permissions).toContain("users.view");
+    expect(sup.staff.permissions).not.toContain("rbac.manage");
+    expect(sup.staff.permissions).not.toContain("settings.manage");
+  });
+
+  it("supports numbered Cartela card slot selection, preview determinism, and prevents duplicate slot purchase", async () => {
+    const p1 = await authSvc.registerPlayer({ phone: "0955110001", password: "Password1", ageConfirmed: true });
+    const p2 = await authSvc.registerPlayer({ phone: "0955110002", password: "Password1", ageConfirmed: true });
+    for (const u of [p1, p2]) {
+      await ledgerSvc.postTransaction({
+        type: "deposit",
+        idempotencyKey: `slot-dep-${u.user.id}`,
+        entries: [
+          { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 10000 },
+          { accountCode: ledgerSvc.userAccountCode(u.user.id), direction: "CREDIT", amount: 10000 },
+        ],
+      });
+    }
+    const lobby = db().prepare("SELECT id FROM BingoRound WHERE status = 'lobby' LIMIT 1").get() as { id: string };
+    const preview47 = bingoSvc.generateCardForSlot(lobby.id, 47);
+    const bought = await bingoSvc.buyCards(lobby.id, p1.user.id, 2, "cartela-buy-1", [47, 71]);
+    expect(bought.map((c) => c.cardNumber)).toEqual([47, 71]);
+    expect(JSON.parse(bought[0].numbers)).toEqual(preview47);
+
+    await expect(bingoSvc.buyCards(lobby.id, p2.user.id, 1, "cartela-buy-dup", [47])).rejects.toThrow(/already taken/);
+  });
+});

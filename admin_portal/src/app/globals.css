@@ -1,0 +1,136 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #07090f;
+  --bg-surface: #0e131f;
+  --bg-inset: #080c14;
+  --bg-elevated: #141b2d;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-gold: #f5b82e;
+  --accent-gold-ink: #090b10;
+  --hover-tint: rgba(255, 255, 255, 0.05);
+}
+
+html.light {
+  color-scheme: light;
+  --bg-canvas: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-inset: #f8fafc;
+  --bg-elevated: #e2e8f0;
+  --border-subtle: #cbd5e1;
+  --border-strong: #94a3b8;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --accent-gold: #d97706;
+  --accent-gold-ink: #ffffff;
+  --hover-tint: rgba(15, 23, 42, 0.05);
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans Ethiopic", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+/* Automatic high-contrast light mode adaptations for semantic utility colors */
+html.light .bg-\[\#07090F\],
+html.light .bg-\[\#07090F\]\/85 {
+  background-color: var(--bg-inset) !important;
+}
+html.light .bg-\[\#0E131F\] {
+  background-color: var(--bg-surface) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+}
+html.light .text-white {
+  color: #0f172a !important;
+}
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: #1e293b !important;
+}
+html.light .text-slate-300,
+html.light .text-slate-400 {
+  color: #475569 !important;
+}
+html.light .text-slate-500 {
+  color: #64748b !important;
+}
+html.light .border-white\/\[0\.08\],
+html.light .border-white\/\[0\.06\],
+html.light .border-white\/\[0\.05\],
+html.light .border-white\/\[0\.1\],
+html.light .border-white\/10,
+html.light .divide-white\/\[0\.06\] > :not([hidden]) ~ :not([hidden]),
+html.light .divide-white\/\[0\.05\] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #cbd5e1 !important;
+}
+html.light .bg-white\/5,
+html.light .bg-white\/\[0\.04\] {
+  background-color: #f1f5f9 !important;
+}
+html.light .hover\:bg-white\/\[0\.04\]:hover,
+html.light .hover\:bg-white\/\[0\.05\]:hover,
+html.light .hover\:bg-white\/10:hover {
+  background-color: #e2e8f0 !important;
+}
+html.light .text-\[\#F5B82E\] {
+  color: #b45309 !important;
+}
+html.light .text-emerald-400,
+html.light .text-emerald-300 {
+  color: #047857 !important;
+}
+html.light .text-emerald-200 {
+  color: #065f46 !important;
+}
+html.light .text-amber-300,
+html.light .text-amber-200 {
+  color: #b45309 !important;
+}
+html.light .text-rose-400,
+html.light .text-rose-300,
+html.light .text-rose-200 {
+  color: #be123c !important;
+}
+html.light .text-sky-400,
+html.light .text-sky-300 {
+  color: #0369a1 !important;
+}
+/* Ensure primary gold CTA text stays dark on gold fill */
+html.light .bg-\[\#F5B82E\],
+html.light .bg-emerald-500 {
+  color: #090b10 !important;
+}
+html.light .bg-gradient-to-r.from-\[\#F5B82E\] {
+  color: #090b10 !important;
+}
+
+.font-mono-num {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+::-webkit-scrollbar-thumb {
+  background: #475569;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}

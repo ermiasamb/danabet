@@ -1,0 +1,630 @@
+// Danabet — Prisma schema
+// Provider: sqlite for zero-config local dev (no MySQL needed).
+// Production: switch datasource to mysql, change Int money columns to BigInt,
+// add monthly partitions on ledger_entries / audit_logs. See docs/decisions.md.
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Identity ----------
+
+model User {
+  id           String   @id @default(cuid())
+  phone        String   @unique // E.164, e.g. +251911234567
+  email        String?  @unique
+  passwordHash String
+  status       String   @default("active") // active | suspended | self_excluded | closed
+  kycLevel     Int      @default(0) // 0 none, 1 basic, 2 full
+  language     String   @default("en") // en | am
+  referralCode String?  @unique
+  riskScore    Int      @default(0)
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  wallet        Wallet?
+  devices       UserDevice[]
+  kycDocs       KycDocument[]
+  deposits      DepositRequest[]
+  withdrawals   WithdrawalRequest[]
+  bingoCards    BingoCard[]
+  bingoWinners  BingoWinner[]
+  gameBets      GameBet[]
+  userBonuses   UserBonus[]
+  notifications Notification[]
+  pushSubs      PushSubscription[]
+  limits        Limit[]
+  selfExclusions SelfExclusion[]
+  demoBalance   DemoBalance?
+  otpCodes      OtpCode[]
+
+  @@index([status, createdAt])
+}
+
+model UserDevice {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fingerprint String?
+  ip         String?
+  userAgent  String?
+  trusted    Boolean  @default(false)
+  firstSeen  DateTime @default(now())
+  lastSeen   DateTime @default(now())
+
+  @@index([userId])
+}
+
+model KycDocument {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type         String // national_id | passport | selfie | proof_of_address
+  storageKey   String
+  status       String   @default("pending") // pending | approved | rejected
+  reviewerId   String?
+  reviewedAt   DateTime?
+  rejectReason String?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, status])
+}
+
+model StaffUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  role         String // admin | agent | finance | support
+  status       String   @default("active")
+  totpSecret   String? // encrypted at rest in production
+  totpEnabled  Boolean  @default(false)
+  ipAllowlist  String?
+  lastLoginAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  agent Agent?
+}
+
+model Role {
+  id          String         @id @default(cuid())
+  name        String         @unique
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String         @id @default(cuid())
+  key         String         @unique // e.g. withdrawal.approve, agent.suspend
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permissionId String
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+model OtpCode {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String // hashed, never plaintext
+  purpose   String // register | login | reset | verify
+  expiresAt DateTime
+  attempts  Int      @default(0)
+  consumed  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [phone], references: [phone], onDelete: Cascade)
+
+  @@index([phone, purpose])
+}
+
+// ---------- Wallet & Ledger (only module allowed to write balances) ----------
+
+model Wallet {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currency     String   @default("ETB")
+  balance      Int      @default(0) // santim, total (includes locked)
+  lockedBalance Int     @default(0) // santim, subset of balance
+  version      Int      @default(0) // optimistic lock
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@check(balance >= 0)
+  @@check(lockedBalance >= 0)
+  @@check(lockedBalance <= balance)
+}
+
+model LedgerAccount {
+  id        String @id @default(cuid())
+  code      String @unique // USER:{userId} | HOUSE_REVENUE | COMPANY_BANK | AGENT_FLOAT:{agentId} | ROUND_POOL:{roundId} | BONUS_LIABILITY | AGENT_RECEIVABLE:{agentId} | AGENT_COMMISSION_EXPENSE
+  type      String // user | house | company | agent | pool | bonus
+  name      String
+  createdAt DateTime @default(now())
+
+  entries LedgerEntry[]
+}
+
+model LedgerTransaction {
+  id             String   @id @default(cuid())
+  type           String // deposit | withdrawal | bet | win | refund | bonus | commission | settlement | adjustment | ticket | prize
+  referenceType  String?
+  referenceId    String?
+  idempotencyKey String   @unique
+  metadata       String? // JSON string (SQLite-safe)
+  createdBy      String? // actor id
+  createdAt      DateTime @default(now())
+
+  entries LedgerEntry[]
+
+  @@index([referenceType, referenceId])
+}
+
+model LedgerEntry {
+  id            String            @id @default(cuid())
+  transactionId String
+  transaction   LedgerTransaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+  accountId     String
+  account       LedgerAccount     @relation(fields: [accountId], references: [id])
+  direction     String // DEBIT | CREDIT
+  amount        Int // santim, always positive
+  balanceAfter  Int // account balance after this entry (projection)
+  createdAt     DateTime @default(now())
+
+  @@index([accountId, createdAt])
+  @@index([transactionId])
+}
+
+model IdempotencyKey {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  userId      String?
+  endpoint    String
+  response    String? // JSON string of original response
+  createdAt   DateTime @default(now())
+  expiresAt   DateTime
+}
+
+// ---------- Agents & Payments ----------
+
+model Agent {
+  id                    String   @id @default(cuid())
+  staffUserId           String?  @unique
+  staffUser             StaffUser? @relation(fields: [staffUserId], references: [id])
+  displayName           String
+  status                String   @default("active") // active | suspended | offline
+  dailyLimit            Int      @default(50000000) // santim
+  floatLimit            Int      @default(100000000)
+  currentUnsettledAmount Int     @default(0)
+  rating                Int      @default(50) // 0-100
+  lastActiveAt          DateTime @default(now())
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  paymentAccounts AgentPaymentAccount[]
+  deposits        DepositRequest[]
+  withdrawals     WithdrawalRequest[]
+  settlements     AgentSettlement[]
+
+  @@index([status])
+}
+
+model AgentPaymentAccount {
+  id                 String  @id @default(cuid())
+  agentId            String
+  agent              Agent   @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  provider           String // telebirr | cbe | awash | abyssinia | dashen | other
+  accountNumber      String
+  accountName        String
+  minAmount          Int     @default(1000) // santim
+  maxAmount          Int     @default(50000000)
+  status             String  @default("active")
+  dailyReceivedTotal Int     @default(0)
+  createdAt          DateTime @default(now())
+
+  deposits DepositRequest[]
+
+  @@index([provider, status])
+}
+
+model DepositRequest {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id])
+  agentId            String?
+  agent              Agent?   @relation(fields: [agentId], references: [id])
+  paymentAccountId   String?
+  paymentAccount     AgentPaymentAccount? @relation(fields: [paymentAccountId], references: [id])
+  claimedAmount      Int // santim
+  verifiedAmount     Int?
+  bankReference      String?
+  receiptStorageKey  String?
+  status             String   @default("awaiting_payment") // awaiting_payment | awaiting_verification | confirmed | rejected | expired | flagged
+  paymentRefCode     String?  @unique // unique code player writes in transfer note
+  commissionBps      Int      @default(500)
+  commissionAmount   Int      @default(0)
+  expiresAt          DateTime
+  verifiedAt         DateTime?
+  rejectedReason     String?
+  slaDeadline        DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+  @@index([agentId, status])
+}
+
+model WithdrawalRequest {
+  id                  String   @id @default(cuid())
+  userId              String
+  user                User     @relation(fields: [userId], references: [id])
+  amount              Int // santim
+  fee                 Int      @default(0)
+  destinationProvider String // telebirr | cbe | awash | ...
+  destinationAccount  String
+  destinationName     String
+  status              String   @default("pending_admin") // pending_admin | approved | assigned | paid | rejected | cancelled
+  approvedBy          String?
+  assignedAgentId     String?
+  assignedAgent       Agent?   @relation(fields: [assignedAgentId], references: [id])
+  payoutReference     String?
+  payoutProofKey      String?
+  commissionBps       Int      @default(200)
+  commissionAmount    Int      @default(0)
+  idempotencyKey      String?  @unique
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
+}
+
+model AgentSettlement {
+  id               String   @id @default(cuid())
+  agentId          String
+  agent            Agent    @relation(fields: [agentId], references: [id])
+  periodStart      DateTime
+  periodEnd        DateTime
+  collectedTotal   Int
+  commissionTotal  Int
+  paidToCompany    Int
+  proofKey         String?
+  status           String   @default("pending") // pending | confirmed | rejected
+  confirmedBy      String?
+  createdAt        DateTime @default(now())
+
+  @@index([agentId, createdAt])
+}
+
+model CommissionRule {
+  id           String   @id @default(cuid())
+  scope        String   @default("global") // global | agent
+  agentId      String?
+  operation    String // deposit | withdrawal
+  rateBps      Int
+  effectiveFrom DateTime @default(now())
+  createdBy    String?
+  createdAt    DateTime @default(now())
+
+  @@index([scope, operation])
+}
+
+// ---------- Games ----------
+
+model Game {
+  id         String   @id @default(cuid())
+  slug       String   @unique
+  name       String
+  providerId String?
+  provider   GameProvider? @relation(fields: [providerId], references: [id])
+  category   String // slots | bingo | cards | live
+  config     String? // JSON string
+  rtp        Float?
+  minBet     Int?
+  maxBet     Int?
+  isActive   Boolean @default(true)
+  createdAt  DateTime @default(now())
+
+  sessions GameSession[]
+}
+
+model GameProvider {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  adapter   String // demo | mock_aggregator | <future>
+  isActive  Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  games Game[]
+}
+
+model GameSession {
+  id        String   @id @default(cuid())
+  gameId    String
+  game      Game     @relation(fields: [gameId], references: [id])
+  userId    String?
+  mode      String   @default("demo") // demo | real
+  token     String   @unique
+  status    String   @default("active")
+  createdAt DateTime @default(now())
+
+  rounds GameRound[]
+}
+
+model GameRound {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   GameSession @relation(fields: [sessionId], references: [id])
+  status    String   @default("finished")
+  createdAt DateTime @default(now())
+
+  bets GameBet[]
+}
+
+model GameBet {
+  id              String   @id @default(cuid())
+  userId          String?
+  user            User?    @relation(fields: [userId], references: [id])
+  roundId         String
+  round           GameRound @relation(fields: [roundId], references: [id])
+  betAmount       Int // santim
+  winAmount       Int      @default(0)
+  providerTxId    String?  @unique
+  outcome         String? // JSON string
+  createdAt       DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model DemoBalance {
+  id        String   @id @default(cuid())
+  userId    String?  @unique
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  balance   Int      @default(100000) // 1,000 ETB demo, never touches ledger
+  updatedAt DateTime @updatedAt
+}
+
+// ---------- Bingo ----------
+
+model BingoRoomTemplate {
+  id                String   @id @default(cuid())
+  name              String
+  ticketPrice       Int // santim per card
+  houseBps          Int      @default(1500) // 15%
+  minPlayers        Int      @default(2)
+  maxCardsPerPlayer Int      @default(5)
+  lobbyCountdownSec Int      @default(60)
+  drawIntervalSec   Int      @default(5)
+  stages            String // JSON: [{name:"LINE",bps:2000},{name:"FULL_HOUSE",bps:8000}] must sum 10000
+  tieMode           String   @default("per_card") // per_card | per_player
+  guaranteedPrize   Int      @default(0)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  rounds BingoRound[]
+}
+
+model BingoRound {
+  id               String   @id @default(cuid())
+  templateId       String
+  template         BingoRoomTemplate @relation(fields: [templateId], references: [id])
+  status           String   @default("lobby") // lobby | drawing | finished | settled | cancelled
+  settingsSnapshot String // JSON immutable copy at creation
+  serverSeedHash   String
+  serverSeed       String? // revealed after round
+  drawnNumbers     String   @default("[]") // JSON array
+  currentBall      Int?
+  pool             Int      @default(0) // santim gross
+  playerCount      Int      @default(0)
+  startsAt         DateTime?
+  endsAt           DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  cards   BingoCard[]
+  draws   BingoDraw[]
+  winners BingoWinner[]
+
+  @@index([status, createdAt])
+}
+
+model BingoCard {
+  id        String     @id @default(cuid())
+  roundId   String
+  round     BingoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User       @relation(fields: [userId], references: [id])
+  numbers   String // JSON 5x5 grid, center null = FREE
+  isWinner  Boolean    @default(false)
+  winningStage String?
+  createdAt DateTime   @default(now())
+
+  winners BingoWinner[]
+
+  @@index([roundId, userId])
+}
+
+model BingoDraw {
+  id        String     @id @default(cuid())
+  roundId   String
+  round     BingoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  drawIndex Int
+  ballNumber Int
+  drawnAt   DateTime @default(now())
+
+  @@unique([roundId, drawIndex])
+}
+
+model BingoWinner {
+  id        String     @id @default(cuid())
+  roundId   String
+  round     BingoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  cardId    String
+  card      BingoCard  @relation(fields: [cardId], references: [id])
+  userId    String
+  user      User       @relation(fields: [userId], references: [id])
+  stage     String
+  prize     Int // santim
+  createdAt DateTime   @default(now())
+
+  @@index([roundId])
+}
+
+// ---------- Bonuses ----------
+
+model Bonus {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  name            String
+  amount          Int // santim
+  wageringReq     Int      @default(5) // x turnover
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  userBonuses UserBonus[]
+}
+
+model UserBonus {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  bonusId       String
+  bonus         Bonus    @relation(fields: [bonusId], references: [id])
+  amount        Int
+  wagered       Int      @default(0)
+  status        String   @default("active") // active | completed | expired
+  createdAt     DateTime @default(now())
+
+  @@index([userId])
+}
+
+model PromoCode {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  bonusId   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+}
+
+// ---------- Audit, Risk, Settings, Notifications ----------
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorType String // user | staff | system
+  actorId   String?
+  action    String
+  entityType String?
+  entityId  String?
+  before    String? // JSON
+  after     String? // JSON
+  ip        String?
+  userAgent String?
+  requestId String?
+  createdAt DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
+
+model RiskEvent {
+  id        String   @id @default(cuid())
+  userId    String?
+  type      String
+  severity  String   @default("low")
+  details   String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model Limit {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String // deposit | loss | session
+  amount    Int
+  period    String   @default("daily")
+  createdAt DateTime @default(now())
+}
+
+model SelfExclusion {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  until     DateTime
+  reason    String?
+  createdAt DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  body      String
+  data      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint  String   @unique
+  keys      String // JSON
+  locale    String   @default("en")
+  lastSeen  DateTime @default(now())
+}
+
+model Setting {
+  key       String   @id
+  value     String // JSON
+  updatedAt DateTime @updatedAt
+}
+
+model SettingVersion {
+  id        String   @id @default(cuid())
+  key       String
+  value     String
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+}
+
+model OutboxEvent {
+  id        String   @id @default(cuid())
+  type      String
+  payload   String // JSON
+  published Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
+
+model Site {
+  id        String   @id @default(cuid())
+  hostname  String   @unique
+  brandName String   @default("Danabet")
+  locale    String   @default("en")
+  currency  String   @default("ETB")
+  theme     String? // JSON tokens
+  createdAt DateTime @default(now())
+}

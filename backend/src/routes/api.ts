@@ -1,0 +1,572 @@
+import { Router } from "express";
+import { z } from "zod";
+import { db, newId, nowIso } from "../db";
+import { ApiError, asyncHandler } from "../utils/http";
+import { audit } from "../utils/audit";
+import { requireAuth, requirePermission, requireRole, verifyAccessToken } from "../middleware/auth";
+import { requireIdempotencyKey, saveIdempotencyResponse } from "../middleware/idempotency";
+import * as authSvc from "../modules/auth/auth.service";
+import * as ledgerSvc from "../modules/wallet/ledger.service";
+import * as paymentsSvc from "../modules/payments/payments.service";
+import * as bingoSvc from "../modules/bingo/bingo.service";
+import * as slotSvc from "../modules/games/slot.service";
+import * as settingsSvc from "../modules/settings/settings.service";
+import { createAdminRouter } from "./admin";
+
+export function createApiRouter(emitBingo: (roomId: string, event: string, payload: unknown) => void) {
+  const router = Router();
+
+  router.get("/health", asyncHandler(async (_req, res) => {
+    db().prepare("SELECT 1 AS ok").get();
+    res.json({ ok: true, service: "danabet-api", time: new Date().toISOString() });
+  }));
+
+  router.get("/config/public", asyncHandler(async (_req, res) => {
+    const all = await settingsSvc.getAllSettings();
+    res.json({
+      currency: "ETB",
+      locales: ["en", "am"],
+      compliance: {
+        ageGate18Plus: all["compliance.age_gate_18_plus"],
+        kycWithdrawalThresholdSantim: all["compliance.kyc_withdrawal_threshold_santim"],
+        dailyDepositLimitSantim: all["compliance.daily_deposit_limit_santim"],
+        dailyWithdrawalLimitSantim: all["compliance.daily_withdrawal_limit_santim"],
+        responsibleGamblingEnabled: all["compliance.responsible_gambling_enabled"],
+      },
+      payments: {
+        providers: ["telebirr", "cbe", "awash", "abyssinia", "dashen"],
+        minDepositSantim: all["payments.min_deposit_santim"],
+        maxDepositSantim: all["payments.max_deposit_santim"],
+        minWithdrawalSantim: all["payments.min_withdrawal_santim"],
+        maxWithdrawalSantim: all["payments.max_withdrawal_santim"],
+      },
+    });
+  }));
+
+  // ---------- Player Auth ----------
+  router.post("/auth/otp/send", asyncHandler(async (req, res) => {
+    const body = z.object({
+      phone: z.string().min(9),
+      purpose: z.enum(["register", "login", "reset", "verify"]).default("register"),
+    }).parse(req.body);
+    res.json(await authSvc.sendOtp(body.phone, body.purpose));
+  }));
+
+  router.post("/auth/otp/verify", asyncHandler(async (req, res) => {
+    const body = z.object({ phone: z.string(), purpose: z.string(), code: z.string().length(6) }).parse(req.body);
+    await authSvc.verifyOtp(body.phone, body.purpose, body.code);
+    res.json({ verified: true });
+  }));
+
+  const setAuthCookie = (req: import("express").Request, res: import("express").Response, token: string) => {
+    const isHttps = req.secure || req.headers["x-forwarded-proto"] === "https";
+    res.cookie("danabet_access", token, {
+      httpOnly: true,
+      sameSite: isHttps ? "none" : "lax",
+      secure: Boolean(isHttps),
+      path: "/",
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+  };
+
+  router.post("/auth/register", asyncHandler(async (req, res) => {
+    const body = z.object({
+      phone: z.string().min(9),
+      password: z.string().min(6),
+      language: z.enum(["en", "am"]).optional(),
+      ageConfirmed: z.boolean().optional(),
+      referralCode: z.string().optional(),
+    }).parse(req.body);
+    const result = await authSvc.registerPlayer(body);
+    setAuthCookie(req, res, result.accessToken);
+    await audit({ actorType: "user", actorId: result.user.id, action: "user.register", entityType: "user", entityId: result.user.id, req });
+    res.status(201).json(result);
+  }));
+
+  router.post("/auth/login", asyncHandler(async (req, res) => {
+    const body = z.object({ phone: z.string().min(9), password: z.string().min(1) }).parse(req.body);
+    const result = await authSvc.loginPlayer(body.phone, body.password);
+    setAuthCookie(req, res, result.accessToken);
+    await audit({ actorType: "user", actorId: result.user.id, action: "user.login", entityType: "user", entityId: result.user.id, req });
+    res.json(result);
+  }));
+
+  router.post("/auth/logout", asyncHandler(async (_req, res) => {
+    res.clearCookie("danabet_access", { path: "/" });
+    res.json({ ok: true });
+  }));
+
+  // ---------- Staff Auth & 2FA ----------
+  router.post("/staff/login", asyncHandler(async (req, res) => {
+    const body = z.object({ email: z.string().email(), password: z.string().min(1), totpCode: z.string().optional() }).parse(req.body);
+    const result = await authSvc.loginStaff(body.email, body.password, body.totpCode, req.ip);
+    setAuthCookie(req, res, result.accessToken);
+    await audit({ actorType: "staff", actorId: result.staff.id, action: "staff.login", entityType: "staff", entityId: result.staff.id, req });
+    res.json(result);
+  }));
+
+  router.post("/staff/2fa/setup", requireAuth, requireRole("super_admin", "admin", "finance", "agent", "support"), asyncHandler(async (req, res) => {
+    res.json(await authSvc.setupStaffTotp(req.auth!.sub));
+  }));
+
+  router.post("/staff/2fa/enable", requireAuth, requireRole("super_admin", "admin", "finance", "agent", "support"), asyncHandler(async (req, res) => {
+    const body = z.object({ code: z.string().length(6) }).parse(req.body);
+    const result = await authSvc.enableStaffTotp(req.auth!.sub, body.code);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "staff.2fa.enable", req });
+    res.json(result);
+  }));
+
+  // ---------- User Profile & Compliance ----------
+  router.get("/me", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const user = db()
+      .prepare("SELECT id, phone, email, status, kycLevel, language, referralCode, createdAt FROM User WHERE id = ?")
+      .get(req.auth!.sub);
+    if (!user) throw new ApiError(404, "USER_NOT_FOUND", "User not found");
+    const wallet = await ledgerSvc.getWallet(req.auth!.sub);
+    const demoBalance = await slotSvc.getOrCreateDemoBalance(req.auth!.sub);
+    res.json({
+      user,
+      wallet: {
+        currency: wallet.currency,
+        balance: wallet.balance,
+        lockedBalance: wallet.lockedBalance,
+        spendable: wallet.balance - wallet.lockedBalance,
+      },
+      demoBalance,
+    });
+  }));
+
+  router.patch("/me/language", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const body = z.object({ language: z.enum(["en", "am"]) }).parse(req.body);
+    db().prepare("UPDATE User SET language = ?, updatedAt = ? WHERE id = ?").run(body.language, nowIso(), req.auth!.sub);
+    res.json({ language: body.language });
+  }));
+
+  router.post("/me/kyc", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const body = z.object({ type: z.enum(["national_id", "passport", "selfie"]), reference: z.string().min(3) }).parse(req.body);
+    const id = newId();
+    db()
+      .prepare("INSERT INTO KycDocument (id, userId, type, storageKey, status) VALUES (?, ?, ?, ?, 'pending')")
+      .run(id, req.auth!.sub, body.type, body.reference);
+    const doc = db().prepare("SELECT * FROM KycDocument WHERE id = ?").get(id);
+    await audit({ actorType: "user", actorId: req.auth!.sub, action: "kyc.submit", entityType: "kyc", entityId: id, req });
+    res.status(201).json(doc);
+  }));
+
+  router.post("/me/self-exclude", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const body = z.object({ days: z.number().int().min(1).max(365), reason: z.string().optional() }).parse(req.body);
+    const until = new Date(Date.now() + body.days * 86400 * 1000).toISOString();
+    const id = newId();
+    db()
+      .prepare("INSERT INTO SelfExclusion (id, userId, until, reason) VALUES (?, ?, ?, ?)")
+      .run(id, req.auth!.sub, until, body.reason ?? null);
+    db().prepare("UPDATE User SET status = 'self_excluded', updatedAt = ? WHERE id = ?").run(nowIso(), req.auth!.sub);
+    await audit({ actorType: "user", actorId: req.auth!.sub, action: "user.self_exclude", after: { days: body.days, until }, req });
+    res.status(201).json({ id, until });
+  }));
+
+  // ---------- Wallet ----------
+  router.get("/wallet", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const w = await ledgerSvc.getWallet(req.auth!.sub);
+    res.json({ currency: w.currency, balance: w.balance, lockedBalance: w.lockedBalance, spendable: w.balance - w.lockedBalance });
+  }));
+
+  router.get("/wallet/transactions", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const acc = db()
+      .prepare("SELECT id FROM LedgerAccount WHERE code = ?")
+      .get(ledgerSvc.userAccountCode(req.auth!.sub)) as { id: string } | undefined;
+    if (!acc) return res.json({ items: [] });
+    const items = db()
+      .prepare(
+        `SELECT le.id, lt.type, le.direction, le.amount, le.balanceAfter, lt.referenceType, lt.referenceId, le.createdAt
+         FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+         WHERE le.accountId = ? ORDER BY le.createdAt DESC LIMIT 50`,
+      )
+      .all(acc.id);
+    res.json({ items });
+  }));
+
+  // ---------- Deposits & Withdrawals ----------
+  router.post("/deposits", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({
+      provider: z.enum(["telebirr", "cbe", "awash", "abyssinia", "dashen"]),
+      claimedAmount: z.number().int().positive(),
+    }).parse(req.body);
+    const dep = await paymentsSvc.createDepositRequest(req.auth!.sub, body.provider, body.claimedAmount);
+    await saveIdempotencyResponse(req, dep);
+    await audit({ actorType: "user", actorId: req.auth!.sub, action: "deposit.create", entityType: "deposit", entityId: String(dep.id), after: dep, req });
+    res.status(201).json(dep);
+  }));
+
+  router.post("/deposits/:id/proof", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const body = z.object({ bankReference: z.string().min(3), receiptKey: z.string().optional() }).parse(req.body);
+    const updated = await paymentsSvc.submitDepositProof(req.params.id, req.auth!.sub, body.bankReference, body.receiptKey);
+    await audit({ actorType: "user", actorId: req.auth!.sub, action: "deposit.proof", entityType: "deposit", entityId: req.params.id, req });
+    res.json(updated);
+  }));
+
+  router.get("/deposits", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const items = db()
+      .prepare(
+        `SELECT d.*, apa.provider, apa.accountNumber, apa.accountName
+         FROM DepositRequest d LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE d.userId = ? ORDER BY d.createdAt DESC LIMIT 30`,
+      )
+      .all(req.auth!.sub);
+    res.json({ items });
+  }));
+
+  router.post("/withdrawals", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({
+      amount: z.number().int().positive(),
+      destinationProvider: z.enum(["telebirr", "cbe", "awash", "abyssinia", "dashen"]),
+      destinationAccount: z.string().min(4),
+      destinationName: z.string().min(2),
+    }).parse(req.body);
+    const key = (req as typeof req & { idempotencyKey: string }).idempotencyKey;
+    const wr = await paymentsSvc.createWithdrawalRequest({ userId: req.auth!.sub, ...body, idempotencyKey: key }) as { id: string };
+    await saveIdempotencyResponse(req, wr);
+    await audit({ actorType: "user", actorId: req.auth!.sub, action: "withdrawal.create", entityType: "withdrawal", entityId: wr.id, after: wr, req });
+    res.status(201).json(wr);
+  }));
+
+  router.get("/withdrawals", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const items = db()
+      .prepare("SELECT * FROM WithdrawalRequest WHERE userId = ? ORDER BY createdAt DESC LIMIT 30")
+      .all(req.auth!.sub);
+    res.json({ items });
+  }));
+
+  // ---------- Agent Portal ----------
+  router.get("/agent/queue", requireAuth, requirePermission("deposit.verify"), asyncHandler(async (req, res) => {
+    const agent = db().prepare("SELECT * FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as
+      | { id: string; displayName: string; currentUnsettledAmount: number }
+      | undefined;
+    if (!agent) throw new ApiError(404, "AGENT_NOT_FOUND", "Agent profile not found");
+    const paymentAccounts = db().prepare("SELECT * FROM AgentPaymentAccount WHERE agentId = ?").all(agent.id);
+    const deposits = db()
+      .prepare(
+        `SELECT d.*, u.phone AS userPhone, apa.provider
+         FROM DepositRequest d JOIN User u ON u.id = d.userId
+         LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE d.agentId = ? AND d.status IN ('awaiting_payment', 'awaiting_verification')
+         ORDER BY d.createdAt ASC`,
+      )
+      .all(agent.id);
+    const withdrawals = db()
+      .prepare(
+        `SELECT w.*, u.phone AS userPhone FROM WithdrawalRequest w JOIN User u ON u.id = w.userId
+         WHERE w.assignedAgentId = ? AND w.status = 'assigned' ORDER BY w.createdAt ASC`,
+      )
+      .all(agent.id);
+    const summary = await paymentsSvc.computeAgentSettlementSummary(
+      agent.id,
+      new Date(Date.now() - 30 * 86400 * 1000),
+      new Date(),
+    );
+    res.json({ agent: { ...agent, paymentAccounts }, deposits, withdrawals, summary });
+  }));
+
+  router.post("/agent/deposits/:id/verify", requireAuth, requirePermission("deposit.verify"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({
+      action: z.enum(["confirm", "reject"]),
+      verifiedAmount: z.number().int().positive().optional(),
+      rejectReason: z.string().optional(),
+    }).parse(req.body);
+    const agent = db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as { id: string } | undefined;
+    const updated = await paymentsSvc.verifyDeposit({
+      depositId: req.params.id,
+      actorId: req.auth!.sub,
+      actorRole: req.auth!.role,
+      agentId: agent?.id ?? null,
+      ...body,
+    }) as { id: string };
+    await saveIdempotencyResponse(req, updated);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: `deposit.${body.action}`, entityType: "deposit", entityId: updated.id, after: updated, req });
+    res.json(updated);
+  }));
+
+  router.post("/agent/withdrawals/:id/payout", requireAuth, requirePermission("withdrawal.payout"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({ payoutReference: z.string().min(3), payoutProofKey: z.string().optional() }).parse(req.body);
+    const agent = db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as { id: string } | undefined;
+    const updated = await paymentsSvc.markWithdrawalPaid({
+      withdrawalId: req.params.id,
+      actorId: req.auth!.sub,
+      actorRole: req.auth!.role,
+      agentId: agent?.id ?? null,
+      ...body,
+    }) as { id: string };
+    await saveIdempotencyResponse(req, updated);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "withdrawal.paid", entityType: "withdrawal", entityId: updated.id, after: updated, req });
+    res.json(updated);
+  }));
+
+  // ---------- Bingo Rooms & Gameplay ----------
+  router.get("/bingo/rooms", asyncHandler(async (req, res) => {
+    const templates = db().prepare("SELECT * FROM BingoRoomTemplate WHERE isActive = 1 ORDER BY ticketPrice ASC").all() as Array<{
+      id: string;
+      name: string;
+      ticketPrice: number;
+      stages: string;
+    }>;
+    const rounds = db()
+      .prepare(
+        `SELECT r.*, t.name AS templateName FROM BingoRound r
+         JOIN BingoRoomTemplate t ON t.id = r.templateId
+         WHERE r.status IN ('lobby', 'drawing') ORDER BY r.createdAt DESC`,
+      )
+      .all() as Array<{
+      id: string;
+      templateId: string;
+      templateName: string;
+      status: string;
+      settingsSnapshot: string;
+      serverSeedHash: string;
+      drawnNumbers: string;
+      currentBall: number | null;
+      pool: number;
+      playerCount: number;
+      startsAt: string | null;
+    }>;
+
+    let userId: string | null = null;
+    const authHeader = req.headers.authorization;
+    const altHeader = req.headers["x-access-token"] as string | undefined;
+    const cookieToken = (req as typeof req & { cookies?: Record<string, string> }).cookies?.danabet_access;
+    const rawTok = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : altHeader || cookieToken;
+    if (rawTok) {
+      try { userId = verifyAccessToken(rawTok).sub; } catch { /* ignore */ }
+    }
+
+    const roundIds = rounds.map((r) => r.id);
+    const allCardsInRooms =
+      roundIds.length > 0
+        ? (db()
+            .prepare(
+              `SELECT roundId, cardNumber FROM BingoCard WHERE roundId IN (${roundIds.map(() => "?").join(",")})`,
+            )
+            .all(...roundIds) as Array<{ roundId: string; cardNumber: number | null }>)
+        : [];
+
+    const myCards = userId
+      ? (db()
+          .prepare(
+            `SELECT bc.*, bw.prize AS wonAmount, r.status AS roundStatus, r.pool AS roundPool, t.name AS templateName, r.settingsSnapshot
+             FROM BingoCard bc
+             JOIN BingoRound r ON r.id = bc.roundId
+             JOIN BingoRoomTemplate t ON t.id = r.templateId
+             LEFT JOIN BingoWinner bw ON bw.cardId = bc.id
+             WHERE bc.userId = ? AND (r.status IN ('lobby', 'drawing') OR r.updatedAt >= datetime('now', '-10 minutes'))
+             ORDER BY bc.createdAt DESC`,
+          )
+          .all(userId) as Array<{
+            id: string;
+            roundId: string;
+            cardNumber: number | null;
+            numbers: string;
+            isWinner: number;
+            winningStage: string | null;
+            wonAmount: number | null;
+            roundStatus: string;
+            roundPool: number;
+            templateName: string;
+            settingsSnapshot: string;
+            createdAt: string;
+          }>)
+      : [];
+
+    res.json({
+      templates: templates.map((t) => ({ ...t, stages: JSON.parse(t.stages) })),
+      rounds: rounds.map((r) => {
+        const roomCards = allCardsInRooms.filter((c) => c.roundId === r.id);
+        return {
+          id: r.id,
+          templateId: r.templateId,
+          templateName: r.templateName,
+          status: r.status,
+          settings: JSON.parse(r.settingsSnapshot),
+          serverSeedHash: r.serverSeedHash,
+          drawnNumbers: JSON.parse(r.drawnNumbers),
+          currentBall: r.currentBall,
+          pool: r.pool,
+          playerCount: r.playerCount,
+          startsAt: r.startsAt,
+          totalSlots: bingoSvc.TOTAL_CARD_SLOTS,
+          cardsSold: roomCards.length,
+          takenCardNumbers: roomCards.map((c) => c.cardNumber).filter((n): n is number => typeof n === "number"),
+          myCards: myCards
+            .filter((c) => c.roundId === r.id)
+            .map((c) => ({
+              id: c.id,
+              roundId: c.roundId,
+              cardNumber: c.cardNumber,
+              numbers: JSON.parse(c.numbers),
+              isWinner: Boolean(c.isWinner),
+              winningStage: c.winningStage,
+              wonAmount: c.wonAmount ?? 0,
+              createdAt: c.createdAt,
+            })),
+        };
+      }),
+      activeCards: myCards.map((c) => ({
+        id: c.id,
+        roundId: c.roundId,
+        cardNumber: c.cardNumber,
+        numbers: JSON.parse(c.numbers),
+        isWinner: Boolean(c.isWinner),
+        winningStage: c.winningStage,
+        wonAmount: c.wonAmount ?? 0,
+        roundStatus: c.roundStatus,
+        roundPool: c.roundPool,
+        templateName: c.templateName,
+        stake: (JSON.parse(c.settingsSnapshot) as { ticketPrice: number }).ticketPrice,
+        createdAt: c.createdAt,
+      })),
+    });
+  }));
+
+  router.get("/bingo/rounds/:id/preview/:cardNumber", asyncHandler(async (req, res) => {
+    const cardNumber = Number(req.params.cardNumber);
+    if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > bingoSvc.TOTAL_CARD_SLOTS) {
+      throw new ApiError(400, "INVALID_SLOT", `Card number must be 1-${bingoSvc.TOTAL_CARD_SLOTS}`);
+    }
+    const existing = db()
+      .prepare("SELECT id FROM BingoCard WHERE roundId = ? AND cardNumber = ?")
+      .get(req.params.id, cardNumber);
+    res.json({
+      roundId: req.params.id,
+      cardNumber,
+      taken: Boolean(existing),
+      numbers: bingoSvc.generateCardForSlot(req.params.id, cardNumber),
+    });
+  }));
+
+  router.get("/bingo/rounds/:id", asyncHandler(async (req, res) => {
+    const r = db()
+      .prepare(
+        `SELECT r.*, t.name AS templateName FROM BingoRound r JOIN BingoRoomTemplate t ON t.id = r.templateId WHERE r.id = ?`,
+      )
+      .get(req.params.id) as
+      | {
+          id: string;
+          templateName: string;
+          status: string;
+          settingsSnapshot: string;
+          serverSeedHash: string;
+          serverSeed: string | null;
+          drawnNumbers: string;
+          currentBall: number | null;
+          pool: number;
+          playerCount: number;
+        }
+      | undefined;
+    if (!r) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
+    const winners = db().prepare("SELECT * FROM BingoWinner WHERE roundId = ?").all(r.id);
+    res.json({
+      id: r.id,
+      templateName: r.templateName,
+      status: r.status,
+      settings: JSON.parse(r.settingsSnapshot),
+      serverSeedHash: r.serverSeedHash,
+      serverSeed: ["settled", "finished", "cancelled"].includes(r.status) ? r.serverSeed : null,
+      drawnNumbers: JSON.parse(r.drawnNumbers),
+      currentBall: r.currentBall,
+      pool: r.pool,
+      playerCount: r.playerCount,
+      winners,
+    });
+  }));
+
+  router.post("/bingo/rounds/:id/cards", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z
+      .object({
+        count: z.number().int().min(1).max(10).optional(),
+        cardNumbers: z.array(z.number().int().min(1).max(100)).min(1).max(10).optional(),
+      })
+      .refine((v) => v.count !== undefined || (v.cardNumbers && v.cardNumbers.length > 0), {
+        message: "Either count or cardNumbers must be provided",
+      })
+      .parse(req.body);
+    const key = (req as typeof req & { idempotencyKey: string }).idempotencyKey;
+    const cards = await bingoSvc.buyCards(req.params.id, req.auth!.sub, body.count ?? 1, key, body.cardNumbers);
+    const updatedRound = db().prepare("SELECT pool, playerCount FROM BingoRound WHERE id = ?").get(req.params.id) as {
+      pool: number;
+      playerCount: number;
+    };
+    const takenRows = db()
+      .prepare("SELECT cardNumber FROM BingoCard WHERE roundId = ? AND cardNumber IS NOT NULL")
+      .all(req.params.id) as Array<{ cardNumber: number }>;
+    emitBingo(req.params.id, "round:updated", {
+      roundId: req.params.id,
+      pool: updatedRound.pool,
+      playerCount: updatedRound.playerCount,
+      cardsSold: takenRows.length,
+      takenCardNumbers: takenRows.map((x) => x.cardNumber),
+    });
+    const resp = {
+      cards: cards.map((c) => ({ ...c, numbers: JSON.parse(c.numbers) })),
+      roundPool: updatedRound.pool,
+      playerCount: updatedRound.playerCount,
+    };
+    await saveIdempotencyResponse(req, resp);
+    res.status(201).json(resp);
+  }));
+
+  // ---------- Casino / Demo Slot / Provider Callbacks ----------
+  router.get("/games", asyncHandler(async (_req, res) => {
+    const items = db()
+      .prepare(
+        `SELECT g.*, gp.slug AS providerSlug, gp.name AS providerName, gp.adapter
+         FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId WHERE g.isActive = 1`,
+      )
+      .all();
+    res.json({ items, theoreticalSlotRtp: slotSvc.computeTheoreticalRtp() });
+  }));
+
+  router.post("/games/demo-slot/spin", asyncHandler(async (req, res) => {
+    const body = z.object({ betAmount: z.number().int().min(100).max(50000) }).parse(req.body);
+    let userId: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith("Bearer ")) {
+      try { userId = verifyAccessToken(authHeader.slice(7)).sub; } catch { /* guest */ }
+    }
+    res.json(await slotSvc.spinDemoSlot(userId, body.betAmount));
+  }));
+
+  router.post("/games/demo-slot/reset", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const balance = await slotSvc.refillDemoBalance(req.auth!.sub);
+    res.json({ mode: "DEMO", balance });
+  }));
+
+  router.post("/games/:slug/session", asyncHandler(async (req, res) => {
+    const body = z.object({ mode: z.enum(["demo", "real"]).default("demo") }).parse(req.body);
+    let userId: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith("Bearer ")) {
+      try { userId = verifyAccessToken(authHeader.slice(7)).sub; } catch { /* ignore */ }
+    }
+    res.status(201).json(await slotSvc.launchGameSession(req.params.slug, userId, body.mode));
+  }));
+
+  router.post("/provider/mock/callback", asyncHandler(async (req, res) => {
+    const sig = req.headers["x-provider-signature"] as string | undefined;
+    const raw = JSON.stringify(req.body);
+    if (!slotSvc.verifyProviderSignature(raw, sig)) {
+      throw new ApiError(401, "INVALID_SIGNATURE", "Invalid provider HMAC signature");
+    }
+    const payload = z.object({
+      action: z.enum(["balance", "bet", "win", "refund"]),
+      userId: z.string(),
+      sessionToken: z.string(),
+      roundId: z.string(),
+      providerTxId: z.string(),
+      amount: z.number().int().nonnegative().optional(),
+    }).parse(req.body);
+    res.json(await slotSvc.handleSeamlessCallback(payload));
+  }));
+
+  // ---------- Admin & Staff Operations (RBAC-enforced) ----------
+  router.use("/admin", createAdminRouter());
+
+  return router;
+}

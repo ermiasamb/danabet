@@ -1,0 +1,225 @@
+import bcrypt from "bcryptjs";
+import dotenv from "dotenv";
+dotenv.config();
+
+import { db, initDb, newId } from "../src/db";
+import { seedDefaultSettings } from "../src/modules/settings/settings.service";
+import { createRound } from "../src/modules/bingo/bingo.service";
+import { ensureUserWallet, postTransaction, COMPANY_BANK, userAccountCode } from "../src/modules/wallet/ledger.service";
+
+export async function ensureSeeded() {
+  initDb();
+  await seedDefaultSettings();
+
+  // Seed RBAC catalog idempotently so existing DBs also get new roles/permissions
+  const permsCatalog: Array<[string, string]> = [
+    ["*", "Wildcard full platform access (Super Admin)"],
+    ["dashboard.view", "View executive KPIs and live operations"],
+    ["rbac.manage", "Manage staff users, roles, and permission matrix"],
+    ["users.view", "View players, wallets, and KYC status"],
+    ["users.manage", "Suspend/activate players and override KYC tier"],
+    ["kyc.review", "Approve or reject KYC identity documents"],
+    ["deposits.view", "Inspect deposit requests and proofs"],
+    ["deposit.verify", "Confirm or reject manual agent deposits"],
+    ["withdrawals.view", "Inspect withdrawal requests"],
+    ["withdrawal.approve", "Approve or reject withdrawal payouts"],
+    ["withdrawal.payout", "Mark assigned payouts as paid"],
+    ["agents.manage", "Manage agents, accounts, commissions, settlements"],
+    ["settlement.confirm", "Confirm agent settlements"],
+    ["settlement.submit", "Submit agent settlements"],
+    ["ledger.view", "Explore double-entry ledger accounts and reconciliation"],
+    ["bingo.manage", "Create and manage Bingo room templates and rounds"],
+    ["games.manage", "Configure casino providers and games"],
+    ["reports.view", "View GGR & financial reports and export CSV"],
+    ["settings.manage", "Update compliance, payment, and platform config"],
+    ["audit.view", "Inspect immutable audit logs and risk events"],
+  ];
+  for (const [key, desc] of permsCatalog) {
+    db()
+      .prepare("INSERT OR IGNORE INTO Permission (id, key, description) VALUES (?, ?, ?)")
+      .run(newId(), key, desc);
+  }
+
+  const roleDefs: Array<{ name: string; desc: string; perms: string[] }> = [
+    { name: "super_admin", desc: "Full platform control including RBAC & config", perms: ["*"] },
+    {
+      name: "admin",
+      desc: "Operations administrator (all ops except RBAC)",
+      perms: [
+        "dashboard.view",
+        "users.view",
+        "users.manage",
+        "kyc.review",
+        "deposits.view",
+        "deposit.verify",
+        "withdrawals.view",
+        "withdrawal.approve",
+        "agents.manage",
+        "settlement.confirm",
+        "ledger.view",
+        "bingo.manage",
+        "games.manage",
+        "reports.view",
+        "settings.manage",
+        "audit.view",
+      ],
+    },
+    {
+      name: "finance",
+      desc: "Treasury, withdrawals, settlements, ledger & reports",
+      perms: ["dashboard.view", "deposits.view", "withdrawals.view", "withdrawal.approve", "settlement.confirm", "ledger.view", "reports.view"],
+    },
+    { name: "agent", desc: "Field cash/Telebirr verification and payouts", perms: ["deposit.verify", "withdrawal.payout", "settlement.submit"] },
+    { name: "support", desc: "Player lookup, KYC review, audit view", perms: ["dashboard.view", "users.view", "kyc.review", "deposits.view", "withdrawals.view", "audit.view"] },
+  ];
+
+  for (const r of roleDefs) {
+    db().prepare("INSERT OR IGNORE INTO Role (id, name, description) VALUES (?, ?, ?)").run(newId(), r.name, r.desc);
+    const roleRow = db().prepare("SELECT id FROM Role WHERE name = ?").get(r.name) as { id: string };
+    const existingRp = db().prepare("SELECT COUNT(*) AS cnt FROM RolePermission WHERE roleId = ?").get(roleRow.id) as { cnt: number };
+    if (existingRp.cnt === 0) {
+      for (const pKey of r.perms) {
+        const permRow = db().prepare("SELECT id FROM Permission WHERE key = ?").get(pKey) as { id: string } | undefined;
+        if (permRow) {
+          db()
+            .prepare("INSERT OR IGNORE INTO RolePermission (id, roleId, permissionId) VALUES (?, ?, ?)")
+            .run(newId(), roleRow.id, permRow.id);
+        }
+      }
+    }
+  }
+
+  const existingSuper = db().prepare("SELECT id FROM StaffUser WHERE email = 'superadmin@danabet.et'").get();
+  if (!existingSuper) {
+    const superPass = await bcrypt.hash("SuperAdmin123!", 10);
+    db()
+      .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'superadmin@danabet.et', ?, 'super_admin', 'active')")
+      .run(newId(), superPass);
+  }
+  const existingSupport = db().prepare("SELECT id FROM StaffUser WHERE email = 'support@danabet.et'").get();
+  if (!existingSupport) {
+    const supPass = await bcrypt.hash("Support123!", 10);
+    db()
+      .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'support@danabet.et', ?, 'support', 'active')")
+      .run(newId(), supPass);
+  }
+
+  const existingAdmin = db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();
+  if (existingAdmin) return;
+
+  const adminPass = await bcrypt.hash("Admin123!", 10);
+  const agentPass = await bcrypt.hash("Agent123!", 10);
+  const playerPass = await bcrypt.hash("Player123!", 10);
+
+  db()
+    .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'admin@danabet.et', ?, 'admin', 'active')")
+    .run(newId(), adminPass);
+
+  db()
+    .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'finance@danabet.et', ?, 'finance', 'active')")
+    .run(newId(), adminPass);
+
+  const agentStaffId = newId();
+  db()
+    .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'agent1@danabet.et', ?, 'agent', 'active')")
+    .run(agentStaffId, agentPass);
+
+  const agentId = newId();
+  db()
+    .prepare(
+      "INSERT INTO Agent (id, staffUserId, displayName, status, dailyLimit, floatLimit) VALUES (?, ?, 'Addis Bole Agent #1', 'active', 50000000, 100000000)",
+    )
+    .run(agentId, agentStaffId);
+
+  const accounts = [
+    ["telebirr", "0911000001", "Danabet Agent Telebirr"],
+    ["cbe", "1000123456789", "Danabet CBE Trust"],
+    ["awash", "0132012345600", "Danabet Awash Desk"],
+  ];
+  for (const [provider, num, name] of accounts) {
+    db()
+      .prepare(
+        "INSERT INTO AgentPaymentAccount (id, agentId, provider, accountNumber, accountName, minAmount, maxAmount) VALUES (?, ?, ?, ?, ?, 1000, 5000000)",
+      )
+      .run(newId(), agentId, provider, num, name);
+  }
+
+  const playerId = newId();
+  db()
+    .prepare(
+      "INSERT INTO User (id, phone, passwordHash, language, kycLevel, referralCode, status) VALUES (?, '+251911234567', ?, 'en', 1, 'DANABET1', 'active')",
+    )
+    .run(playerId, playerPass);
+
+  await ensureUserWallet(playerId);
+  db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), playerId);
+
+  await postTransaction({
+    type: "deposit",
+    idempotencyKey: "seed-player-welcome-500etb",
+    referenceType: "seed",
+    referenceId: playerId,
+    entries: [
+      { accountCode: COMPANY_BANK, direction: "DEBIT", amount: 50000 },
+      { accountCode: userAccountCode(playerId), direction: "CREDIT", amount: 50000 },
+    ],
+  });
+
+  const tiers = [
+    { name: "10 ETB Express Bingo", ticketPrice: 1000, minPlayers: 1, lobbyCountdownSec: 30, drawIntervalSec: 3 },
+    { name: "50 ETB Classic Hall", ticketPrice: 5000, minPlayers: 2, lobbyCountdownSec: 45, drawIntervalSec: 4 },
+    { name: "100 ETB Addis Gold", ticketPrice: 10000, minPlayers: 2, lobbyCountdownSec: 60, drawIntervalSec: 4 },
+    { name: "200 ETB VIP Royal", ticketPrice: 20000, minPlayers: 2, lobbyCountdownSec: 60, drawIntervalSec: 4 },
+  ];
+  for (const t of tiers) {
+    const tplId = newId();
+    db()
+      .prepare(
+        `INSERT INTO BingoRoomTemplate
+         (id, name, ticketPrice, houseBps, minPlayers, maxCardsPerPlayer, lobbyCountdownSec, drawIntervalSec, stages)
+         VALUES (?, ?, ?, 1500, ?, 5, ?, ?, ?)`,
+      )
+      .run(
+        tplId,
+        t.name,
+        t.ticketPrice,
+        t.minPlayers,
+        t.lobbyCountdownSec,
+        t.drawIntervalSec,
+        JSON.stringify([
+          { name: "LINE", bps: 2000 },
+          { name: "FULL_HOUSE", bps: 8000 },
+        ]),
+      );
+    await createRound(tplId);
+  }
+
+  const demoProvId = newId();
+  const mockProvId = newId();
+  db()
+    .prepare("INSERT INTO GameProvider (id, slug, name, adapter) VALUES (?, 'danabet-native', 'Danabet Originals', 'demo')")
+    .run(demoProvId);
+  db()
+    .prepare("INSERT INTO GameProvider (id, slug, name, adapter) VALUES (?, 'mock-aggregator', 'Mock Aggregator Studio', 'mock_aggregator')")
+    .run(mockProvId);
+
+  db()
+    .prepare(
+      "INSERT INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'addis-fortune-slot', 'Addis Fortune 3x3', ?, 'slots', 96.0, 100, 50000)",
+    )
+    .run(newId(), demoProvId);
+  db()
+    .prepare(
+      "INSERT INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'axum-crown-real', 'Axum Crown (Aggregator)', ?, 'slots', 96.2, 500, 100000)",
+    )
+    .run(newId(), mockProvId);
+}
+
+if (require.main === module) {
+  ensureSeeded()
+    .then(() => console.log("Seed completed successfully."))
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
+}

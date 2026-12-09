@@ -1,0 +1,10 @@
+{
+  "name": "Danabet — Bingo & Casino Ethiopia",
+  "short_name": "Danabet",
+  "description": "Live ETB Bingo & Casino Platform for Ethiopia",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090B10",
+  "theme_color": "#F5B82E",
+  "icons": []
+}

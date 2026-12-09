@@ -1,0 +1,12 @@
+node_modules/
+.next/
+dist/
+*.db
+*.db-shm
+*.db-wal
+.env
+backend/.env
+frontend/.env.local
+admin_portal/.env.local
+uploads/
+*.tsbuildinfo

@@ -1,0 +1,967 @@
+import bcrypt from "bcryptjs";
+import { Router } from "express";
+import { z } from "zod";
+import { db, newId, nowIso } from "../db";
+import { ApiError, asyncHandler } from "../utils/http";
+import { audit } from "../utils/audit";
+import { getRolePermissions, requireAuth, requirePermission } from "../middleware/auth";
+import { requireIdempotencyKey, saveIdempotencyResponse } from "../middleware/idempotency";
+import * as ledgerSvc from "../modules/wallet/ledger.service";
+import * as paymentsSvc from "../modules/payments/payments.service";
+import * as bingoSvc from "../modules/bingo/bingo.service";
+import * as settingsSvc from "../modules/settings/settings.service";
+
+export function createAdminRouter() {
+  const router = Router();
+  router.use(requireAuth);
+
+  // ---------- Executive Dashboard (Filterable + Charts + Breakdown) ----------
+  router.get("/overview", requirePermission("dashboard.view"), asyncHandler(async (req, res) => {
+    const range = typeof req.query.range === "string" && ["24h", "7d", "30d", "all"].includes(req.query.range) ? req.query.range : "30d";
+    const product = typeof req.query.product === "string" && ["all", "bingo", "casino"].includes(req.query.product) ? req.query.product : "all";
+    const provider = typeof req.query.provider === "string" && req.query.provider !== "all" ? req.query.provider : null;
+
+    const nowMs = Date.now();
+    const cutoffIso =
+      range === "24h"
+        ? new Date(nowMs - 24 * 3600 * 1000).toISOString()
+        : range === "7d"
+          ? new Date(nowMs - 7 * 86400 * 1000).toISOString()
+          : range === "30d"
+            ? new Date(nowMs - 30 * 86400 * 1000).toISOString()
+            : "1970-01-01T00:00:00.000Z";
+
+    const users = (db().prepare("SELECT COUNT(*) AS cnt FROM User").get() as { cnt: number }).cnt;
+    const newUsersInRange = (db().prepare("SELECT COUNT(*) AS cnt FROM User WHERE createdAt >= ?").get(cutoffIso) as { cnt: number }).cnt;
+    const activeAgents = (db().prepare("SELECT COUNT(*) AS cnt FROM Agent WHERE status = 'active'").get() as { cnt: number }).cnt;
+    const depositsPending = (
+      db().prepare("SELECT COUNT(*) AS cnt FROM DepositRequest WHERE status IN ('awaiting_payment', 'awaiting_verification')").get() as { cnt: number }
+    ).cnt;
+    const withdrawalsPending = (
+      db().prepare("SELECT COUNT(*) AS cnt FROM WithdrawalRequest WHERE status = 'pending_admin'").get() as { cnt: number }
+    ).cnt;
+    const kycPending = (
+      db().prepare("SELECT COUNT(*) AS cnt FROM KycDocument WHERE status = 'pending'").get() as { cnt: number }
+    ).cnt;
+
+    const depAgg = db()
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(d.verifiedAmount), 0) AS total
+         FROM DepositRequest d
+         LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE d.status = 'confirmed' AND d.createdAt >= ?
+           AND (? IS NULL OR apa.provider = ?)`,
+      )
+      .get(cutoffIso, provider, provider) as { cnt: number; total: number };
+
+    const wdAgg = db()
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(w.amount), 0) AS total
+         FROM WithdrawalRequest w
+         WHERE w.status = 'paid' AND w.createdAt >= ?
+           AND (? IS NULL OR w.destinationProvider = ?)`,
+      )
+      .get(cutoffIso, provider, provider) as { cnt: number; total: number };
+
+    const bingoSales =
+      product === "casino"
+        ? 0
+        : (
+            db()
+              .prepare(
+                `SELECT COALESCE(SUM(le.amount), 0) AS total
+                 FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+                 WHERE lt.type = 'ticket' AND le.direction = 'DEBIT' AND lt.createdAt >= ?`,
+              )
+              .get(cutoffIso) as { total: number }
+          ).total;
+
+    const bingoPrizes =
+      product === "casino"
+        ? 0
+        : (
+            db()
+              .prepare(
+                `SELECT COALESCE(SUM(le.amount), 0) AS total
+                 FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+                 WHERE lt.type = 'prize' AND le.direction = 'CREDIT' AND lt.createdAt >= ?`,
+              )
+              .get(cutoffIso) as { total: number }
+          ).total;
+
+    const casinoAgg =
+      product === "bingo"
+        ? { cnt: 0, totalBet: 0, totalWin: 0 }
+        : (
+            db()
+              .prepare(
+                `SELECT COUNT(*) AS cnt, COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(winAmount), 0) AS totalWin
+                 FROM GameBet WHERE createdAt >= ?`,
+              )
+              .get(cutoffIso) as { cnt: number; totalBet: number; totalWin: number }
+          );
+
+    const bingoGgr = bingoSales - bingoPrizes;
+    const casinoGgr = casinoAgg.totalBet - casinoAgg.totalWin;
+    const totalGgr = bingoGgr + casinoGgr;
+
+    const zeroSum = await ledgerSvc.verifyZeroSum();
+    const houseAcc = db().prepare("SELECT id FROM LedgerAccount WHERE code = ?").get(ledgerSvc.HOUSE_REVENUE) as { id: string } | undefined;
+    const houseRevenue = houseAcc
+      ? (db().prepare("SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS bal FROM LedgerEntry WHERE accountId = ?").get(houseAcc.id) as { bal: number }).bal
+      : 0;
+
+    // Time-series trend buckets (hourly for 24h, daily otherwise)
+    const sliceLen = range === "24h" ? 13 : 10;
+    const depSeries = db()
+      .prepare(
+        `SELECT substr(d.createdAt, 1, ?) AS bucket, COALESCE(SUM(d.verifiedAmount), 0) AS total
+         FROM DepositRequest d
+         LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE d.status = 'confirmed' AND d.createdAt >= ? AND (? IS NULL OR apa.provider = ?)
+         GROUP BY bucket ORDER BY bucket ASC`,
+      )
+      .all(sliceLen, cutoffIso, provider, provider) as Array<{ bucket: string; total: number }>;
+
+    const wdSeries = db()
+      .prepare(
+        `SELECT substr(w.createdAt, 1, ?) AS bucket, COALESCE(SUM(w.amount), 0) AS total
+         FROM WithdrawalRequest w
+         WHERE w.status = 'paid' AND w.createdAt >= ? AND (? IS NULL OR w.destinationProvider = ?)
+         GROUP BY bucket ORDER BY bucket ASC`,
+      )
+      .all(sliceLen, cutoffIso, provider, provider) as Array<{ bucket: string; total: number }>;
+
+    const bingoSalesSeries =
+      product === "casino"
+        ? []
+        : (db()
+            .prepare(
+              `SELECT substr(lt.createdAt, 1, ?) AS bucket, COALESCE(SUM(le.amount), 0) AS total
+               FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+               WHERE lt.type = 'ticket' AND le.direction = 'DEBIT' AND lt.createdAt >= ?
+               GROUP BY bucket`,
+            )
+            .all(sliceLen, cutoffIso) as Array<{ bucket: string; total: number }>);
+
+    const bingoPrizesSeries =
+      product === "casino"
+        ? []
+        : (db()
+            .prepare(
+              `SELECT substr(lt.createdAt, 1, ?) AS bucket, COALESCE(SUM(le.amount), 0) AS total
+               FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+               WHERE lt.type = 'prize' AND le.direction = 'CREDIT' AND lt.createdAt >= ?
+               GROUP BY bucket`,
+            )
+            .all(sliceLen, cutoffIso) as Array<{ bucket: string; total: number }>);
+
+    const casinoSeries =
+      product === "bingo"
+        ? []
+        : (db()
+            .prepare(
+              `SELECT substr(createdAt, 1, ?) AS bucket, COALESCE(SUM(betAmount - winAmount), 0) AS ggr
+               FROM GameBet WHERE createdAt >= ? GROUP BY bucket`,
+            )
+            .all(sliceLen, cutoffIso) as Array<{ bucket: string; ggr: number }>);
+
+    const bucketSet = new Set<string>();
+    for (const r of depSeries) bucketSet.add(r.bucket);
+    for (const r of wdSeries) bucketSet.add(r.bucket);
+    for (const r of bingoSalesSeries) bucketSet.add(r.bucket);
+    for (const r of casinoSeries) bucketSet.add(r.bucket);
+    if (bucketSet.size === 0) {
+      bucketSet.add(new Date().toISOString().slice(0, sliceLen));
+    }
+
+    const depMap = new Map(depSeries.map((r) => [r.bucket, r.total]));
+    const wdMap = new Map(wdSeries.map((r) => [r.bucket, r.total]));
+    const bSaleMap = new Map(bingoSalesSeries.map((r) => [r.bucket, r.total]));
+    const bPrizeMap = new Map(bingoPrizesSeries.map((r) => [r.bucket, r.total]));
+    const casMap = new Map(casinoSeries.map((r) => [r.bucket, r.ggr]));
+
+    const timeSeries = Array.from(bucketSet)
+      .sort()
+      .slice(-14)
+      .map((bucket) => {
+        const bGgr = (bSaleMap.get(bucket) ?? 0) - (bPrizeMap.get(bucket) ?? 0);
+        const cGgr = casMap.get(bucket) ?? 0;
+        return {
+          bucket: range === "24h" ? `${bucket.slice(11, 13)}:00` : bucket,
+          rawBucket: bucket,
+          deposits: depMap.get(bucket) ?? 0,
+          withdrawals: wdMap.get(bucket) ?? 0,
+          bingoGgr: bGgr,
+          casinoGgr: cGgr,
+          ggr: bGgr + cGgr,
+        };
+      });
+
+    const channelBreakdown = db()
+      .prepare(
+        `SELECT COALESCE(apa.provider, 'direct') AS provider, COUNT(*) AS count, COALESCE(SUM(d.verifiedAmount), 0) AS amount
+         FROM DepositRequest d
+         LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE d.status = 'confirmed' AND d.createdAt >= ?
+         GROUP BY provider ORDER BY amount DESC`,
+      )
+      .all(cutoffIso);
+
+    const kycBreakdown = db()
+      .prepare(
+        `SELECT kycLevel, status, COUNT(*) AS count FROM User GROUP BY kycLevel, status ORDER BY kycLevel ASC`,
+      )
+      .all();
+
+    const agentPerformance = db()
+      .prepare(
+        `SELECT a.id, a.displayName, a.status, a.floatLimit, a.currentUnsettledAmount,
+                COALESCE((SELECT SUM(d.verifiedAmount) FROM DepositRequest d WHERE d.agentId = a.id AND d.status = 'confirmed' AND d.createdAt >= ?), 0) AS depositsVolume
+         FROM Agent a ORDER BY depositsVolume DESC LIMIT 10`,
+      )
+      .all(cutoffIso);
+
+    const topPlayers = db()
+      .prepare(
+        `SELECT u.id, u.phone, u.kycLevel, u.status, COALESCE(w.balance, 0) AS balance,
+                COALESCE((SELECT SUM(gb.betAmount) FROM GameBet gb WHERE gb.userId = u.id AND gb.createdAt >= ?), 0) AS casinoBet,
+                COALESCE((SELECT COUNT(*) FROM BingoCard bc WHERE bc.userId = u.id AND bc.createdAt >= ?), 0) AS bingoCards
+         FROM User u LEFT JOIN Wallet w ON w.userId = u.id
+         ORDER BY (balance + casinoBet) DESC LIMIT 8`,
+      )
+      .all(cutoffIso, cutoffIso);
+
+    const activeBingoRounds = db()
+      .prepare(
+        `SELECT r.id, r.status, r.pool, r.playerCount, t.name AS templateName
+         FROM BingoRound r JOIN BingoRoomTemplate t ON t.id = r.templateId
+         WHERE r.status IN ('lobby', 'drawing') ORDER BY r.createdAt DESC`,
+      )
+      .all();
+
+    const settings = await settingsSvc.getAllSettings();
+    const recentAudit = db().prepare("SELECT * FROM AuditLog ORDER BY createdAt DESC LIMIT 20").all();
+    const riskEvents = db().prepare("SELECT * FROM RiskEvent ORDER BY createdAt DESC LIMIT 20").all();
+
+    res.json({
+      filters: { range, product, provider: provider ?? "all" },
+      users,
+      newUsersInRange,
+      activeAgents,
+      depositsPending,
+      withdrawalsPending,
+      kycPending,
+      confirmedDepositsSum: depAgg.total,
+      confirmedDepositsCount: depAgg.cnt,
+      paidWithdrawalsSum: wdAgg.total,
+      paidWithdrawalsCount: wdAgg.cnt,
+      bingoSales,
+      bingoPrizes,
+      bingoGgr,
+      casinoBets: casinoAgg.totalBet,
+      casinoWins: casinoAgg.totalWin,
+      casinoGgr,
+      totalGgr,
+      houseRevenue,
+      zeroSum,
+      timeSeries,
+      channelBreakdown,
+      kycBreakdown,
+      agentPerformance,
+      topPlayers,
+      activeBingoRounds,
+      settings,
+      recentAudit,
+      riskEvents,
+    });
+  }));
+
+  // ---------- Dashboard Drill-Down Inspector ----------
+  router.get("/drilldown", requirePermission("dashboard.view"), asyncHandler(async (req, res) => {
+    const metric = typeof req.query.metric === "string" ? req.query.metric : "deposits";
+    const provider = typeof req.query.provider === "string" && req.query.provider !== "all" ? req.query.provider : null;
+    const bucket = typeof req.query.bucket === "string" && req.query.bucket.trim() ? req.query.bucket.trim() : null;
+
+    if (metric === "deposits" || metric === "channel") {
+      const items = db()
+        .prepare(
+          `SELECT d.id, u.phone AS userPhone, COALESCE(apa.provider, 'direct') AS provider, d.claimedAmount, d.verifiedAmount, d.paymentRefCode, d.status, d.createdAt
+           FROM DepositRequest d
+           JOIN User u ON u.id = d.userId
+           LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+           WHERE (? IS NULL OR COALESCE(apa.provider, 'direct') = ?)
+             AND (? IS NULL OR d.createdAt LIKE ?)
+           ORDER BY d.createdAt DESC LIMIT 50`,
+        )
+        .all(provider, provider, bucket, bucket ? `${bucket}%` : null);
+      return res.json({ metric, title: provider ? `Deposits · ${provider.toUpperCase()}` : "Deposits Drill-Down", items });
+    }
+
+    if (metric === "withdrawals") {
+      const items = db()
+        .prepare(
+          `SELECT w.id, u.phone AS userPhone, w.amount, w.destinationProvider, w.destinationAccount, w.status, w.createdAt
+           FROM WithdrawalRequest w JOIN User u ON u.id = w.userId
+           WHERE (? IS NULL OR w.createdAt LIKE ?)
+           ORDER BY w.createdAt DESC LIMIT 50`,
+        )
+        .all(bucket, bucket ? `${bucket}%` : null);
+      return res.json({ metric, title: "Withdrawals Drill-Down", items });
+    }
+
+    if (metric === "players" || metric === "kyc") {
+      const items = db()
+        .prepare(
+          `SELECT u.id, u.phone, u.status, u.kycLevel, u.riskScore, COALESCE(w.balance, 0) AS balance, u.createdAt
+           FROM User u LEFT JOIN Wallet w ON w.userId = u.id
+           ORDER BY u.createdAt DESC LIMIT 50`,
+        )
+        .all();
+      return res.json({ metric, title: "Players & KYC Breakdown", items });
+    }
+
+    if (metric === "bingo_ggr") {
+      const items = db()
+        .prepare(
+          `SELECT r.id, t.name AS templateName, r.status, r.pool, r.playerCount, r.createdAt
+           FROM BingoRound r JOIN BingoRoomTemplate t ON t.id = r.templateId
+           ORDER BY r.createdAt DESC LIMIT 40`,
+        )
+        .all();
+      return res.json({ metric, title: "Bingo Rounds & Pool Breakdown", items });
+    }
+
+    if (metric === "casino_ggr") {
+      const items = db()
+        .prepare(
+          `SELECT gb.id, u.phone AS userPhone, gb.betAmount, gb.winAmount, (gb.betAmount - gb.winAmount) AS netGgr, gb.outcome, gb.createdAt
+           FROM GameBet gb JOIN User u ON u.id = gb.userId
+           ORDER BY gb.createdAt DESC LIMIT 50`,
+        )
+        .all();
+      return res.json({ metric, title: "Casino Wager & GGR Breakdown", items });
+    }
+
+    const items = db().prepare("SELECT * FROM RiskEvent ORDER BY createdAt DESC LIMIT 40").all();
+    return res.json({ metric, title: "Risk & Security Alerts", items });
+  }));
+
+  // ---------- Role-Aware Operational Notifications ----------
+  router.get("/notifications", asyncHandler(async (req, res) => {
+    const perms = getRolePermissions(req.auth!.role);
+    const has = (p: string) => req.auth!.role === "super_admin" || perms.includes("*") || perms.includes(p);
+
+    const notifications: Array<{
+      id: string;
+      severity: "info" | "warning" | "critical";
+      title: string;
+      detail: string;
+      section: string;
+      createdAt: string;
+    }> = [];
+
+    if (has("deposits.view") || req.auth!.role === "agent") {
+      const pendingDep = db()
+        .prepare("SELECT id, claimedAmount, paymentRefCode, createdAt FROM DepositRequest WHERE status = 'awaiting_verification' ORDER BY createdAt DESC LIMIT 10")
+        .all() as Array<{ id: string; claimedAmount: number; paymentRefCode: string | null; createdAt: string }>;
+      for (const d of pendingDep) {
+        notifications.push({
+          id: `dep-${d.id}`,
+          severity: "warning",
+          title: `Deposit awaiting verification (${d.paymentRefCode || d.id.slice(0, 6)})`,
+          detail: `${(d.claimedAmount / 100).toFixed(2)} ETB receipt submitted`,
+          section: "finance",
+          createdAt: d.createdAt,
+        });
+      }
+    }
+
+    if (has("withdrawals.view")) {
+      const pendingWd = db()
+        .prepare("SELECT id, amount, destinationProvider, createdAt FROM WithdrawalRequest WHERE status = 'pending_admin' ORDER BY createdAt DESC LIMIT 10")
+        .all() as Array<{ id: string; amount: number; destinationProvider: string; createdAt: string }>;
+      for (const w of pendingWd) {
+        notifications.push({
+          id: `wd-${w.id}`,
+          severity: "warning",
+          title: `Withdrawal approval needed (${w.destinationProvider.toUpperCase()})`,
+          detail: `${(w.amount / 100).toFixed(2)} ETB pending admin decision`,
+          section: "finance",
+          createdAt: w.createdAt,
+        });
+      }
+    }
+
+    if (has("kyc.review")) {
+      const pendingKyc = db()
+        .prepare("SELECT k.id, u.phone, k.type, k.createdAt FROM KycDocument k JOIN User u ON u.id = k.userId WHERE k.status = 'pending' ORDER BY k.createdAt DESC LIMIT 8")
+        .all() as Array<{ id: string; phone: string; type: string; createdAt: string }>;
+      for (const k of pendingKyc) {
+        notifications.push({
+          id: `kyc-${k.id}`,
+          severity: "info",
+          title: `KYC review pending (${k.phone})`,
+          detail: `Document type: ${k.type}`,
+          section: "players",
+          createdAt: k.createdAt,
+        });
+      }
+    }
+
+    if (has("audit.view")) {
+      const risks = db()
+        .prepare("SELECT id, type, severity, createdAt FROM RiskEvent ORDER BY createdAt DESC LIMIT 8")
+        .all() as Array<{ id: string; type: string; severity: string; createdAt: string }>;
+      for (const r of risks) {
+        notifications.push({
+          id: `risk-${r.id}`,
+          severity: r.severity === "high" || r.severity === "critical" ? "critical" : "warning",
+          title: `Risk signal: ${r.type}`,
+          detail: `Severity: ${r.severity.toUpperCase()}`,
+          section: "audit",
+          createdAt: r.createdAt,
+        });
+      }
+    }
+
+    if (has("agents.manage")) {
+      const highFloat = db()
+        .prepare("SELECT id, displayName, currentUnsettledAmount, floatLimit, updatedAt FROM Agent WHERE floatLimit > 0 AND currentUnsettledAmount >= (floatLimit * 0.75)")
+        .all() as Array<{ id: string; displayName: string; currentUnsettledAmount: number; floatLimit: number; updatedAt: string }>;
+      for (const a of highFloat) {
+        notifications.push({
+          id: `agent-${a.id}`,
+          severity: "critical",
+          title: `Agent float threshold reached (${a.displayName})`,
+          detail: `${(a.currentUnsettledAmount / 100).toFixed(0)} / ${(a.floatLimit / 100).toFixed(0)} ETB unsettled`,
+          section: "agents",
+          createdAt: a.updatedAt,
+        });
+      }
+    }
+
+    notifications.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    res.json({ items: notifications.slice(0, 25), unreadCount: notifications.length });
+  }));
+
+  // ---------- RBAC: Roles, Permissions & Staff Users (Super Admin) ----------
+  router.get("/rbac/roles", requirePermission("rbac.manage"), asyncHandler(async (_req, res) => {
+    const roles = db().prepare("SELECT * FROM Role ORDER BY name ASC").all() as Array<{ id: string; name: string; description: string | null }>;
+    const permissions = db().prepare("SELECT * FROM Permission ORDER BY key ASC").all() as Array<{ id: string; key: string; description: string | null }>;
+    const rolePerms = db()
+      .prepare(
+        `SELECT rp.roleId, p.key FROM RolePermission rp JOIN Permission p ON p.id = rp.permissionId`,
+      )
+      .all() as Array<{ roleId: string; key: string }>;
+
+    res.json({
+      roles: roles.map((r) => ({
+        ...r,
+        permissions: rolePerms.filter((rp) => rp.roleId === r.id).map((rp) => rp.key),
+      })),
+      permissions,
+    });
+  }));
+
+  router.put("/rbac/roles/:roleId/permissions", requirePermission("rbac.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({ permissionKeys: z.array(z.string()) }).parse(req.body);
+    const role = db().prepare("SELECT * FROM Role WHERE id = ?").get(req.params.roleId) as { id: string; name: string } | undefined;
+    if (!role) throw new ApiError(404, "ROLE_NOT_FOUND", "Role not found");
+    if (role.name === "super_admin") {
+      throw new ApiError(400, "IMMUTABLE_ROLE", "super_admin permissions cannot be restricted");
+    }
+
+    const before = getRolePermissions(role.name);
+    db().prepare("DELETE FROM RolePermission WHERE roleId = ?").run(role.id);
+    for (const key of body.permissionKeys) {
+      const perm = db().prepare("SELECT id FROM Permission WHERE key = ?").get(key) as { id: string } | undefined;
+      if (perm) {
+        db().prepare("INSERT OR IGNORE INTO RolePermission (id, roleId, permissionId) VALUES (?, ?, ?)").run(newId(), role.id, perm.id);
+      }
+    }
+    await audit({
+      actorType: "staff",
+      actorId: req.auth!.sub,
+      action: "rbac.role.permissions.update",
+      entityType: "role",
+      entityId: role.id,
+      before,
+      after: body.permissionKeys,
+      req,
+    });
+    res.json({ roleId: role.id, name: role.name, permissions: body.permissionKeys });
+  }));
+
+  router.get("/rbac/staff", requirePermission("rbac.manage"), asyncHandler(async (_req, res) => {
+    const staff = db()
+      .prepare(
+        `SELECT s.id, s.email, s.role, s.status, s.totpEnabled, s.ipAllowlist, s.lastLoginAt, s.createdAt,
+                a.id AS agentId, a.displayName AS agentDisplayName
+         FROM StaffUser s LEFT JOIN Agent a ON a.staffUserId = s.id
+         ORDER BY s.createdAt DESC`,
+      )
+      .all();
+    res.json({ items: staff });
+  }));
+
+  router.post("/rbac/staff", requirePermission("rbac.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      email: z.string().email(),
+      password: z.string().min(8),
+      role: z.enum(["super_admin", "admin", "finance", "agent", "support"]),
+      ipAllowlist: z.string().optional(),
+      agentDisplayName: z.string().optional(),
+    }).parse(req.body);
+
+    const email = body.email.toLowerCase().trim();
+    if (db().prepare("SELECT id FROM StaffUser WHERE email = ?").get(email)) {
+      throw new ApiError(409, "EMAIL_EXISTS", "Staff email already exists");
+    }
+    const id = newId();
+    const hash = await bcrypt.hash(body.password, 10);
+    db()
+      .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status, ipAllowlist) VALUES (?, ?, ?, ?, 'active', ?)")
+      .run(id, email, hash, body.role, body.ipAllowlist ?? null);
+
+    if (body.role === "agent") {
+      db()
+        .prepare("INSERT INTO Agent (id, staffUserId, displayName, status) VALUES (?, ?, ?, 'active')")
+        .run(newId(), id, body.agentDisplayName || email.split("@")[0]);
+    }
+    await audit({
+      actorType: "staff",
+      actorId: req.auth!.sub,
+      action: "rbac.staff.create",
+      entityType: "staff",
+      entityId: id,
+      after: { email, role: body.role },
+      req,
+    });
+    res.status(201).json({ id, email, role: body.role, status: "active" });
+  }));
+
+  router.patch("/rbac/staff/:id", requirePermission("rbac.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      role: z.enum(["super_admin", "admin", "finance", "agent", "support"]).optional(),
+      status: z.enum(["active", "suspended"]).optional(),
+      ipAllowlist: z.string().nullable().optional(),
+      resetTotp: z.boolean().optional(),
+    }).parse(req.body);
+
+    const existing = db().prepare("SELECT id, email, role, status, totpEnabled FROM StaffUser WHERE id = ?").get(req.params.id) as
+      | { id: string; email: string; role: string; status: string; totpEnabled: number }
+      | undefined;
+    if (!existing) throw new ApiError(404, "STAFF_NOT_FOUND", "Staff user not found");
+    if (existing.id === req.auth!.sub && body.status === "suspended") {
+      throw new ApiError(400, "CANNOT_SELF_SUSPEND", "Cannot suspend your own account");
+    }
+
+    db()
+      .prepare(
+        `UPDATE StaffUser SET
+           role = COALESCE(?, role),
+           status = COALESCE(?, status),
+           ipAllowlist = CASE WHEN ? THEN ? ELSE ipAllowlist END,
+           totpEnabled = CASE WHEN ? THEN 0 ELSE totpEnabled END,
+           totpSecret = CASE WHEN ? THEN NULL ELSE totpSecret END,
+           updatedAt = ?
+         WHERE id = ?`,
+      )
+      .run(
+        body.role ?? null,
+        body.status ?? null,
+        body.ipAllowlist !== undefined ? 1 : 0,
+        body.ipAllowlist ?? null,
+        body.resetTotp ? 1 : 0,
+        body.resetTotp ? 1 : 0,
+        nowIso(),
+        req.params.id,
+      );
+
+    await audit({
+      actorType: "staff",
+      actorId: req.auth!.sub,
+      action: "rbac.staff.update",
+      entityType: "staff",
+      entityId: req.params.id,
+      before: existing,
+      after: body,
+      req,
+    });
+    res.json({ ok: true });
+  }));
+
+  // ---------- Players & KYC ----------
+  router.get("/players", requirePermission("users.view"), asyncHandler(async (req, res) => {
+    const q = typeof req.query.q === "string" ? `%${req.query.q.trim()}%` : "%";
+    const items = db()
+      .prepare(
+        `SELECT u.id, u.phone, u.email, u.status, u.kycLevel, u.language, u.referralCode, u.riskScore, u.lastLoginAt, u.createdAt,
+                COALESCE(w.balance, 0) AS balance, COALESCE(w.lockedBalance, 0) AS lockedBalance,
+                COALESCE(dbal.balance, 0) AS demoBalance
+         FROM User u
+         LEFT JOIN Wallet w ON w.userId = u.id
+         LEFT JOIN DemoBalance dbal ON dbal.userId = u.id
+         WHERE u.phone LIKE ? OR COALESCE(u.referralCode, '') LIKE ?
+         ORDER BY u.createdAt DESC LIMIT 100`,
+      )
+      .all(q, q);
+    res.json({ items });
+  }));
+
+  router.patch("/players/:id", requirePermission("users.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      status: z.enum(["active", "suspended", "self_excluded", "closed"]).optional(),
+      kycLevel: z.number().int().min(0).max(2).optional(),
+    }).parse(req.body);
+    const before = db().prepare("SELECT id, status, kycLevel FROM User WHERE id = ?").get(req.params.id);
+    if (!before) throw new ApiError(404, "USER_NOT_FOUND", "Player not found");
+
+    db()
+      .prepare("UPDATE User SET status = COALESCE(?, status), kycLevel = COALESCE(?, kycLevel), updatedAt = ? WHERE id = ?")
+      .run(body.status ?? null, body.kycLevel ?? null, nowIso(), req.params.id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "player.update", entityType: "user", entityId: req.params.id, before, after: body, req });
+    res.json({ ok: true });
+  }));
+
+  router.get("/players/:id/ledger", requirePermission("ledger.view"), asyncHandler(async (req, res) => {
+    const acc = db().prepare("SELECT id FROM LedgerAccount WHERE code = ?").get(ledgerSvc.userAccountCode(req.params.id)) as
+      | { id: string }
+      | undefined;
+    if (!acc) return res.json({ items: [], drift: { ok: true, drift: 0 } });
+    const items = db()
+      .prepare(
+        `SELECT le.id, lt.type, le.direction, le.amount, le.balanceAfter, lt.idempotencyKey, le.createdAt
+         FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
+         WHERE le.accountId = ? ORDER BY le.createdAt DESC LIMIT 100`,
+      )
+      .all(acc.id);
+    const drift = await ledgerSvc.verifyWalletDrift(req.params.id);
+    res.json({ items, drift });
+  }));
+
+  router.get("/kyc", requirePermission("kyc.review"), asyncHandler(async (_req, res) => {
+    const items = db()
+      .prepare(
+        `SELECT k.*, u.phone AS userPhone, u.kycLevel FROM KycDocument k JOIN User u ON u.id = k.userId ORDER BY k.createdAt DESC LIMIT 100`,
+      )
+      .all();
+    res.json({ items });
+  }));
+
+  router.post("/kyc/:id/review", requirePermission("kyc.review"), asyncHandler(async (req, res) => {
+    const body = z.object({ action: z.enum(["approve", "reject"]), reason: z.string().optional() }).parse(req.body);
+    const status = body.action === "approve" ? "approved" : "rejected";
+    db()
+      .prepare("UPDATE KycDocument SET status = ?, reviewerId = ?, reviewedAt = ?, rejectReason = ? WHERE id = ?")
+      .run(status, req.auth!.sub, nowIso(), body.reason ?? null, req.params.id);
+    const doc = db().prepare("SELECT * FROM KycDocument WHERE id = ?").get(req.params.id) as { id: string; userId: string } | undefined;
+    if (!doc) throw new ApiError(404, "KYC_NOT_FOUND", "KYC document not found");
+    if (body.action === "approve") {
+      db().prepare("UPDATE User SET kycLevel = 1, updatedAt = ? WHERE id = ?").run(nowIso(), doc.userId);
+    }
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: `kyc.${body.action}`, entityType: "kyc", entityId: doc.id, req });
+    res.json(doc);
+  }));
+
+  // ---------- Deposits, Withdrawals, Agents & Settlements ----------
+  router.get("/deposits", requirePermission("deposits.view"), asyncHandler(async (req, res) => {
+    const status = typeof req.query.status === "string" && req.query.status !== "all" ? req.query.status : null;
+    const items = db()
+      .prepare(
+        `SELECT d.*, u.phone AS userPhone, a.displayName AS agentName, apa.provider, apa.accountNumber
+         FROM DepositRequest d
+         JOIN User u ON u.id = d.userId
+         LEFT JOIN Agent a ON a.id = d.agentId
+         LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
+         WHERE (? IS NULL OR d.status = ?)
+         ORDER BY d.createdAt DESC LIMIT 100`,
+      )
+      .all(status, status);
+    res.json({ items });
+  }));
+
+  router.post("/deposits/:id/verify", requirePermission("deposit.verify"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({
+      action: z.enum(["confirm", "reject"]),
+      verifiedAmount: z.number().int().positive().optional(),
+      rejectReason: z.string().optional(),
+    }).parse(req.body);
+    const updated = (await paymentsSvc.verifyDeposit({
+      depositId: req.params.id,
+      actorId: req.auth!.sub,
+      actorRole: req.auth!.role,
+      ...body,
+    })) as { id: string };
+    await saveIdempotencyResponse(req, updated);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: `admin.deposit.${body.action}`, entityType: "deposit", entityId: updated.id, after: updated, req });
+    res.json(updated);
+  }));
+
+  router.get("/withdrawals", requirePermission("withdrawals.view"), asyncHandler(async (_req, res) => {
+    const items = db()
+      .prepare(
+        `SELECT w.*, u.phone AS userPhone, u.kycLevel, a.displayName AS assignedAgentName
+         FROM WithdrawalRequest w
+         JOIN User u ON u.id = w.userId
+         LEFT JOIN Agent a ON a.id = w.assignedAgentId
+         ORDER BY w.createdAt DESC LIMIT 100`,
+      )
+      .all();
+    res.json({ items });
+  }));
+
+  router.post("/withdrawals/:id/decision", requirePermission("withdrawal.approve"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({ action: z.enum(["approve", "reject"]), assignAgentId: z.string().optional() }).parse(req.body);
+    const wr = (await paymentsSvc.approveOrRejectWithdrawal({
+      withdrawalId: req.params.id,
+      adminId: req.auth!.sub,
+      ...body,
+    })) as { id: string };
+    await saveIdempotencyResponse(req, wr);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: `withdrawal.${body.action}`, entityType: "withdrawal", entityId: wr.id, after: wr, req });
+    res.json(wr);
+  }));
+
+  router.get("/agents", requirePermission("agents.manage"), asyncHandler(async (_req, res) => {
+    const agents = db()
+      .prepare(
+        `SELECT a.*, s.email AS staffEmail FROM Agent a LEFT JOIN StaffUser s ON s.id = a.staffUserId ORDER BY a.createdAt DESC`,
+      )
+      .all() as Array<{ id: string; displayName: string; status: string; dailyLimit: number; floatLimit: number; currentUnsettledAmount: number }>;
+
+    const start = new Date(Date.now() - 30 * 86400 * 1000);
+    const end = new Date();
+    const enriched = await Promise.all(
+      agents.map(async (ag) => ({
+        ...ag,
+        paymentAccounts: db().prepare("SELECT * FROM AgentPaymentAccount WHERE agentId = ?").all(ag.id),
+        settlement30d: await paymentsSvc.computeAgentSettlementSummary(ag.id, start, end),
+      })),
+    );
+    const commissionRules = db().prepare("SELECT * FROM CommissionRule ORDER BY effectiveFrom DESC LIMIT 20").all();
+    res.json({ items: enriched, commissionRules });
+  }));
+
+  router.post("/agents/:id/accounts", requirePermission("agents.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      provider: z.enum(["telebirr", "cbe", "awash", "abyssinia", "dashen"]),
+      accountNumber: z.string().min(5),
+      accountName: z.string().min(2),
+      minAmount: z.number().int().positive().default(1000),
+      maxAmount: z.number().int().positive().default(5000000),
+    }).parse(req.body);
+    const id = newId();
+    db()
+      .prepare(
+        `INSERT INTO AgentPaymentAccount (id, agentId, provider, accountNumber, accountName, minAmount, maxAmount)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, req.params.id, body.provider, body.accountNumber, body.accountName, body.minAmount, body.maxAmount);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "agent.account.add", entityType: "agent", entityId: req.params.id, after: body, req });
+    res.status(201).json({ id, ...body });
+  }));
+
+  router.patch("/agents/:id", requirePermission("agents.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      status: z.enum(["active", "suspended", "offline"]).optional(),
+      dailyLimit: z.number().int().positive().optional(),
+      floatLimit: z.number().int().positive().optional(),
+    }).parse(req.body);
+    db()
+      .prepare(
+        `UPDATE Agent SET status = COALESCE(?, status), dailyLimit = COALESCE(?, dailyLimit), floatLimit = COALESCE(?, floatLimit), updatedAt = ? WHERE id = ?`,
+      )
+      .run(body.status ?? null, body.dailyLimit ?? null, body.floatLimit ?? null, nowIso(), req.params.id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "agent.update", entityType: "agent", entityId: req.params.id, after: body, req });
+    res.json({ ok: true });
+  }));
+
+  router.post("/commissions", requirePermission("agents.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      scope: z.enum(["global", "agent"]).default("global"),
+      agentId: z.string().optional(),
+      operation: z.enum(["deposit", "withdrawal"]),
+      rateBps: z.number().int().min(0).max(3000),
+    }).parse(req.body);
+    const id = newId();
+    db()
+      .prepare("INSERT INTO CommissionRule (id, scope, agentId, operation, rateBps, createdBy) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(id, body.scope, body.agentId ?? null, body.operation, body.rateBps, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "commission.rule.create", entityType: "commission", entityId: id, after: body, req });
+    res.status(201).json({ id, ...body });
+  }));
+
+  // ---------- Double-Entry Ledger Explorer ----------
+  router.get("/ledger", requirePermission("ledger.view"), asyncHandler(async (_req, res) => {
+    const zeroSum = await ledgerSvc.verifyZeroSum();
+    const accounts = db()
+      .prepare(
+        `SELECT la.id, la.code, la.type, la.name,
+                COALESCE(SUM(CASE WHEN le.direction='CREDIT' THEN le.amount ELSE -le.amount END), 0) AS balance
+         FROM LedgerAccount la
+         LEFT JOIN LedgerEntry le ON le.accountId = la.id
+         GROUP BY la.id
+         ORDER BY la.type ASC, la.code ASC LIMIT 100`,
+      )
+      .all();
+    const transactions = db()
+      .prepare(
+        `SELECT lt.id, lt.type, lt.referenceType, lt.referenceId, lt.idempotencyKey, lt.createdBy, lt.createdAt,
+                (SELECT COUNT(*) FROM LedgerEntry le WHERE le.transactionId = lt.id) AS entryCount,
+                (SELECT COALESCE(SUM(le.amount), 0) FROM LedgerEntry le WHERE le.transactionId = lt.id AND le.direction = 'CREDIT') AS volume
+         FROM LedgerTransaction lt ORDER BY lt.createdAt DESC LIMIT 60`,
+      )
+      .all();
+    res.json({ zeroSum, accounts, transactions });
+  }));
+
+  // ---------- Bingo & Games Management ----------
+  router.get("/bingo", requirePermission("bingo.manage"), asyncHandler(async (_req, res) => {
+    const templates = db().prepare("SELECT * FROM BingoRoomTemplate ORDER BY ticketPrice ASC").all() as Array<{
+      id: string;
+      stages: string;
+      isActive: number;
+    }>;
+    const rounds = db()
+      .prepare(
+        `SELECT r.*, t.name AS templateName FROM BingoRound r JOIN BingoRoomTemplate t ON t.id = r.templateId
+         ORDER BY r.createdAt DESC LIMIT 30`,
+      )
+      .all();
+    res.json({
+      templates: templates.map((t) => ({ ...t, stages: JSON.parse(t.stages), isActive: Boolean(t.isActive) })),
+      rounds,
+    });
+  }));
+
+  router.post("/bingo/templates", requirePermission("bingo.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2),
+      ticketPrice: z.number().int().positive(),
+      houseBps: z.number().int().min(0).max(5000).default(1500),
+      minPlayers: z.number().int().min(1).default(2),
+      maxCardsPerPlayer: z.number().int().min(1).max(20).default(5),
+      lobbyCountdownSec: z.number().int().min(10).max(600).default(45),
+      drawIntervalSec: z.number().int().min(1).max(30).default(4),
+      stages: z.array(z.object({ name: z.string(), bps: z.number().int().positive() })),
+    }).parse(req.body);
+    bingoSvc.validateStages(body.stages);
+    const id = newId();
+    db()
+      .prepare(
+        `INSERT INTO BingoRoomTemplate
+         (id, name, ticketPrice, houseBps, minPlayers, maxCardsPerPlayer, lobbyCountdownSec, drawIntervalSec, stages)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        body.name,
+        body.ticketPrice,
+        body.houseBps,
+        body.minPlayers,
+        body.maxCardsPerPlayer,
+        body.lobbyCountdownSec,
+        body.drawIntervalSec,
+        JSON.stringify(body.stages),
+      );
+    const tpl = db().prepare("SELECT * FROM BingoRoomTemplate WHERE id = ?").get(id);
+    const round = await bingoSvc.createRound(id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "bingo.template.create", entityType: "bingo_template", entityId: id, req });
+    res.status(201).json({ template: tpl, initialRound: round });
+  }));
+
+  router.patch("/bingo/templates/:id", requirePermission("bingo.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({ isActive: z.boolean().optional(), houseBps: z.number().int().min(0).max(5000).optional() }).parse(req.body);
+    db()
+      .prepare(
+        "UPDATE BingoRoomTemplate SET isActive = COALESCE(?, isActive), houseBps = COALESCE(?, houseBps), updatedAt = ? WHERE id = ?",
+      )
+      .run(body.isActive !== undefined ? (body.isActive ? 1 : 0) : null, body.houseBps ?? null, nowIso(), req.params.id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "bingo.template.update", entityType: "bingo_template", entityId: req.params.id, after: body, req });
+    res.json({ ok: true });
+  }));
+
+  router.get("/games", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    const providers = db().prepare("SELECT * FROM GameProvider").all();
+    const games = db()
+      .prepare("SELECT g.*, gp.name AS providerName FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId")
+      .all();
+    res.json({ providers, games });
+  }));
+
+  router.patch("/games/:id", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({ isActive: z.boolean() }).parse(req.body);
+    db().prepare("UPDATE Game SET isActive = ? WHERE id = ?").run(body.isActive ? 1 : 0, req.params.id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "game.toggle", entityType: "game", entityId: req.params.id, after: body, req });
+    res.json({ ok: true });
+  }));
+
+  // ---------- Reports & GGR ----------
+  router.get("/reports", requirePermission("reports.view"), asyncHandler(async (_req, res) => {
+    const deposits = db()
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(verifiedAmount), 0) AS total, COALESCE(SUM(commissionAmount), 0) AS commission FROM DepositRequest WHERE status = 'confirmed'")
+      .get() as { count: number; total: number; commission: number };
+    const withdrawals = db()
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(amount), 0) AS total, COALESCE(SUM(commissionAmount), 0) AS commission FROM WithdrawalRequest WHERE status = 'paid'")
+      .get() as { count: number; total: number; commission: number };
+    const bingoTickets = db()
+      .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId WHERE lt.type = 'ticket' AND le.direction = 'DEBIT'")
+      .get() as { total: number };
+    const bingoPrizes = db()
+      .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId WHERE lt.type = 'prize' AND le.direction = 'CREDIT'")
+      .get() as { total: number };
+    const gameBets = db()
+      .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(winAmount), 0) AS totalWin FROM GameBet")
+      .get() as { count: number; totalBet: number; totalWin: number };
+    const byTxType = db()
+      .prepare(
+        `SELECT lt.type, COUNT(DISTINCT lt.id) AS txCount, COALESCE(SUM(CASE WHEN le.direction='CREDIT' THEN le.amount ELSE 0 END), 0) AS volume
+         FROM LedgerTransaction lt JOIN LedgerEntry le ON le.transactionId = lt.id
+         GROUP BY lt.type ORDER BY volume DESC`,
+      )
+      .all();
+
+    res.json({
+      deposits,
+      withdrawals,
+      bingo: {
+        ticketSales: bingoTickets.total,
+        prizesPaid: bingoPrizes.total,
+        ggr: bingoTickets.total - bingoPrizes.total,
+      },
+      casino: {
+        ...gameBets,
+        ggr: gameBets.totalBet - gameBets.totalWin,
+      },
+      byTxType,
+    });
+  }));
+
+  // ---------- Advanced System Settings & Version History ----------
+  router.get("/settings", requirePermission("settings.manage"), asyncHandler(async (_req, res) => {
+    const settings = await settingsSvc.getAllSettings();
+    const versions = db().prepare("SELECT * FROM SettingVersion ORDER BY createdAt DESC LIMIT 40").all();
+    res.json({ settings, versions });
+  }));
+
+  router.put("/settings", requirePermission("settings.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({ key: z.string().min(1), value: z.unknown() }).parse(req.body);
+    const out = await settingsSvc.setSetting(body.key, body.value, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "setting.update", entityType: "setting", entityId: body.key, after: body.value, req });
+    res.json(out);
+  }));
+
+  // ---------- Audit Log & Risk Monitor ----------
+  router.get("/audit", requirePermission("audit.view"), asyncHandler(async (req, res) => {
+    const action = typeof req.query.action === "string" && req.query.action.trim() ? `%${req.query.action.trim()}%` : "%";
+    const logs = db()
+      .prepare("SELECT * FROM AuditLog WHERE action LIKE ? ORDER BY createdAt DESC LIMIT 100")
+      .all(action);
+    const riskEvents = db().prepare("SELECT * FROM RiskEvent ORDER BY createdAt DESC LIMIT 50").all();
+    res.json({ logs, riskEvents });
+  }));
+
+  return router;
+}
