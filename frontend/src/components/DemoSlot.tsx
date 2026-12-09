@@ -550,11 +550,36 @@ export function DemoSlot({
             </div>
           </div>
 
+          {/* DEDICATED FIXED-HEIGHT STATUS BANNER BETWEEN REEL CABINET & CONTROLS */}
+          <div className="w-full max-w-xl h-10 sm:h-11 rounded-md bg-black/80 backdrop-blur-md border border-amber-500/40 px-3 sm:px-4 flex items-center justify-between gap-3 text-white shadow-lg overflow-hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  spinning
+                    ? "bg-amber-400 animate-ping"
+                    : isWin
+                      ? "bg-emerald-400 animate-pulse"
+                      : "bg-amber-300/70"
+                }`}
+              />
+              <span
+                className={`text-xs sm:text-sm font-black tracking-wide uppercase font-mono-num truncate ${
+                  isWin ? "text-amber-300" : "text-white"
+                }`}
+              >
+                {statusText}
+              </span>
+            </div>
+            <div className="text-[10px] text-amber-200/85 font-extrabold uppercase tracking-wider shrink-0 font-mono-num">
+              {speed} {autoRemaining > 0 ? `• AUTO ${autoRemaining}` : ""}
+            </div>
+          </div>
+
           {/* PRAGMATIC PLAY BOTTOM HUD BAR OVER WOODEN BAR COUNTER */}
-          <div className="w-full max-w-xl rounded-md bg-black/80 backdrop-blur-md border border-amber-500/40 px-2.5 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-white shadow-xl">
+          <div className="w-full max-w-xl rounded-md bg-black/80 backdrop-blur-md border border-amber-500/40 px-2.5 sm:px-4 py-2 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-white shadow-xl">
             {/* Left Cluster: Sound, Info, Reset, Credit & Bet */}
-            <div className="flex items-center gap-2 sm:gap-3">
-              <div className="flex items-center gap-1">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <button
                   onClick={() => {
                     slotAudio.unlock();
@@ -583,36 +608,22 @@ export function DemoSlot({
                 </button>
               </div>
 
-              <div className="leading-tight font-mono-num">
-                <div className="text-[10px] sm:text-xs font-extrabold text-slate-200">
+              <div className="leading-tight font-mono-num min-w-0">
+                <div className="text-[10px] sm:text-xs font-extrabold text-slate-200 truncate">
                   <span className="text-amber-400 mr-1">CREDIT</span>
                   {formatEtb(demoBalance)}
                 </div>
-                <div className="text-[10px] sm:text-xs font-extrabold text-slate-300">
+                <div className="text-[10px] sm:text-xs font-extrabold text-slate-300 truncate">
                   <span className="text-amber-400 mr-1">BET</span>
                   {formatEtb(betAmount)}
                 </div>
               </div>
             </div>
 
-            {/* Center Readout: WIN / GOOD LUCK! */}
-            <div className="order-last sm:order-none w-full sm:w-auto text-center">
-              <div
-                className={`text-xs sm:text-sm font-black tracking-wide uppercase font-mono-num ${
-                  isWin ? "text-amber-300" : "text-white"
-                }`}
-              >
-                {statusText}
-              </div>
-              <div className="text-[9px] text-amber-200/80 font-bold">
-                SPEED: {speed.toUpperCase()} {autoRemaining > 0 ? `• AUTO ${autoRemaining}` : ""}
-              </div>
-            </div>
-
-            {/* Right Cluster: - / Circular Pragmatic Spin / + + Speed + Auto */}
-            <div className="flex items-center gap-1.5 sm:gap-2 ml-auto sm:ml-0 relative">
+            {/* Right Cluster: Speed + - / Circular Pragmatic Spin / + + Auto */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 relative">
               {/* Speed Pill */}
-              <div className="flex items-center bg-white/10 rounded p-0.5 border border-white/15">
+              <div className="flex items-center bg-white/10 rounded p-0.5 border border-white/15 shrink-0">
                 {(
                   [
                     { id: "normal", icon: <Play className="w-3 h-3" />, title: "Normal Speed" },
@@ -646,18 +657,18 @@ export function DemoSlot({
               <button
                 disabled={spinning || autoRemaining > 0}
                 onClick={() => stepBet(-1)}
-                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/25 flex items-center justify-center disabled:opacity-40 active:scale-90 transition"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-white/10 hover:bg-white/20 border border-white/25 flex items-center justify-center disabled:opacity-40 active:scale-90 transition shrink-0"
                 title="Decrease Bet"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
 
               {/* Pragmatic Play Circular Spin Button + Nested Autoplay */}
-              <div className="flex flex-col items-center">
+              <div className="flex flex-col items-center shrink-0">
                 <button
                   disabled={spinning}
                   onClick={runSpin}
-                  className="w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-gradient-to-b from-amber-300 via-[#F5B82E] to-amber-600 hover:brightness-110 active:scale-95 disabled:opacity-70 text-slate-950 border-2 border-white shadow-[0_0_20px_rgba(245,184,46,0.65)] flex items-center justify-center transition"
+                  className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-full bg-gradient-to-b from-amber-300 via-[#F5B82E] to-amber-600 hover:brightness-110 active:scale-95 disabled:opacity-70 text-slate-950 border-2 border-white shadow-[0_0_20px_rgba(245,184,46,0.65)] flex items-center justify-center transition"
                   title="SPIN (Spacebar)"
                 >
                   <RefreshCw className={`w-6 h-6 stroke-[2.6] ${spinning ? "animate-spin" : ""}`} />
