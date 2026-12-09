@@ -313,7 +313,9 @@ export function createApiRouter(emitBingo: (roomId: string, event: string, paylo
       .prepare(
         `SELECT r.*, t.name AS templateName FROM BingoRound r
          JOIN BingoRoomTemplate t ON t.id = r.templateId
-         WHERE r.status IN ('lobby', 'drawing') ORDER BY r.createdAt DESC`,
+         WHERE r.status IN ('lobby', 'drawing')
+            OR (r.status = 'settled' AND r.updatedAt >= datetime('now', '-12 seconds'))
+         ORDER BY r.createdAt DESC`,
       )
       .all() as Array<{
       id: string;
@@ -527,8 +529,11 @@ export function createApiRouter(emitBingo: (roomId: string, event: string, paylo
     const body = z.object({ betAmount: z.number().int().min(100).max(50000) }).parse(req.body);
     let userId: string | null = null;
     const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith("Bearer ")) {
-      try { userId = verifyAccessToken(authHeader.slice(7)).sub; } catch { /* guest */ }
+    const altHeader = req.headers["x-access-token"] as string | undefined;
+    const cookieToken = (req as typeof req & { cookies?: Record<string, string> }).cookies?.danabet_access;
+    const rawTok = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : altHeader || cookieToken;
+    if (rawTok) {
+      try { userId = verifyAccessToken(rawTok).sub; } catch { /* guest */ }
     }
     res.json(await slotSvc.spinDemoSlot(userId, body.betAmount));
   }));

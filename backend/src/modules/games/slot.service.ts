@@ -5,53 +5,93 @@ import { hmacSha256, secureInt, timingSafeEqualHex, randomToken } from "../../ut
 import { assertSantim } from "../../utils/money";
 import { postTransaction, getWallet, userAccountCode, HOUSE_REVENUE } from "../wallet/ledger.service";
 
-export type SymbolId = "SUN" | "CROWN" | "COFFEE" | "TEFF" | "LION" | "STAR";
+export type SymbolId =
+  | "WHISKY"
+  | "BEER"
+  | "AREQE"
+  | "TEJE"
+  | "DRAFT"
+  | "TELA"
+  | "CIGARETTE"
+  | "WEED";
 
-const REEL_STRIP: SymbolId[] = [
-  ...Array<SymbolId>(2).fill("SUN"),
-  ...Array<SymbolId>(4).fill("CROWN"),
-  ...Array<SymbolId>(8).fill("COFFEE"),
-  ...Array<SymbolId>(14).fill("TEFF"),
-  ...Array<SymbolId>(16).fill("LION"),
-  ...Array<SymbolId>(20).fill("STAR"),
-];
+function buildReelStrip(): SymbolId[] {
+  const totalLen = 96;
+  const arr: SymbolId[] = new Array<SymbolId>(totalLen).fill("TELA");
+  const placeEvenly = (sym: SymbolId, count: number, offset: number) => {
+    for (let i = 0; i < count; i++) {
+      let idx = Math.floor((i * totalLen) / count + offset) % totalLen;
+      while (arr[idx] !== "TELA") idx = (idx + 1) % totalLen;
+      arr[idx] = sym;
+    }
+  };
+  placeEvenly("WEED", 2, 0);
+  placeEvenly("WHISKY", 2, 17);
+  placeEvenly("CIGARETTE", 2, 9);
+  placeEvenly("BEER", 4, 5);
+  placeEvenly("AREQE", 8, 3);
+  placeEvenly("TEJE", 15, 2);
+  placeEvenly("DRAFT", 27, 1);
+  return arr;
+}
 
-export const PAYTABLE_3OAK: Record<SymbolId, number> = {
-  SUN: 250,
-  CROWN: 80,
-  COFFEE: 25,
-  TEFF: 12,
-  LION: 8,
-  STAR: 6,
+const REEL_STRIP: SymbolId[] = buildReelStrip();
+
+export const PAYTABLE_3OAK: Record<Exclude<SymbolId, "WEED">, number> = {
+  WHISKY: 250,
+  BEER: 100,
+  AREQE: 50,
+  TEJE: 25,
+  DRAFT: 10,
+  TELA: 5,
+  CIGARETTE: 250,
 };
 
 export function evaluateLine(line: [SymbolId, SymbolId, SymbolId]): { multiplier: number; winType: string | null } {
-  const [a, b, c] = line;
-  if (a === b && b === c) {
-    return { multiplier: PAYTABLE_3OAK[a], winType: `3x_${a}` };
+  const nonWild = line.filter((s) => s !== "CIGARETTE") as Exclude<SymbolId, "CIGARETTE">[];
+  const hasWeed = line.includes("WEED");
+  if (!hasWeed) {
+    if (nonWild.length === 0) {
+      return { multiplier: PAYTABLE_3OAK.CIGARETTE, winType: "3x_CIGARETTE" };
+    }
+    if (nonWild.every((s) => s === nonWild[0])) {
+      const sym = nonWild[0] as Exclude<SymbolId, "WEED">;
+      return { multiplier: PAYTABLE_3OAK[sym], winType: `3x_${sym}` };
+    }
   }
-  if (a === b) {
-    if (a === "SUN") return { multiplier: 10, winType: "2x_SUN" };
-    if (a === "CROWN") return { multiplier: 5, winType: "2x_CROWN" };
-    if (a === "COFFEE") return { multiplier: 4, winType: "2x_COFFEE" };
-    if (a === "TEFF") return { multiplier: 3, winType: "2x_TEFF" };
-    if (a === "LION") return { multiplier: 2, winType: "2x_LION" };
+  const [a, b] = line;
+  const pairSym = a === "CIGARETTE" ? b : b === "CIGARETTE" ? a : a === b ? a : null;
+  if (pairSym && pairSym !== "WEED") {
+    if (pairSym === "WHISKY") return { multiplier: 4, winType: "2x_WHISKY" };
+    if (pairSym === "BEER") return { multiplier: 3, winType: "2x_BEER" };
+    if (pairSym === "AREQE") return { multiplier: 2, winType: "2x_AREQE" };
+    if (pairSym === "CIGARETTE") return { multiplier: 6, winType: "2x_CIGARETTE" };
   }
-  const sunCount = [a, b, c].filter((s) => s === "SUN").length;
-  if (sunCount >= 1) return { multiplier: 2, winType: "SCATTER_SUN" };
   return { multiplier: 0, winType: null };
 }
 
 export function computeTheoreticalRtp(): number {
+  const n = REEL_STRIP.length;
   let totalMult = 0;
-  for (const a of REEL_STRIP) {
-    for (const b of REEL_STRIP) {
-      for (const c of REEL_STRIP) {
-        totalMult += evaluateLine([a, b, c]).multiplier;
+  const avgBonus = (30 + 700) / 2;
+  for (let s0 = 0; s0 < n; s0++) {
+    for (let s1 = 0; s1 < n; s1++) {
+      for (let s2 = 0; s2 < n; s2++) {
+        const grid: SymbolId[][] = [
+          [REEL_STRIP[(s0 - 1 + n) % n], REEL_STRIP[(s1 - 1 + n) % n], REEL_STRIP[(s2 - 1 + n) % n]],
+          [REEL_STRIP[s0], REEL_STRIP[s1], REEL_STRIP[s2]],
+          [REEL_STRIP[(s0 + 1) % n], REEL_STRIP[(s1 + 1) % n], REEL_STRIP[(s2 + 1) % n]],
+        ];
+        let mult = evaluateLine([grid[1][0], grid[1][1], grid[1][2]]).multiplier;
+        let weedCount = 0;
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) if (grid[r][c] === "WEED") weedCount++;
+        if (weedCount >= 3) mult = Math.max(mult, avgBonus);
+        else if (weedCount === 2) mult = Math.max(mult, 2);
+        totalMult += mult;
       }
     }
   }
-  return totalMult / (REEL_STRIP.length ** 3);
+  return totalMult / (n ** 3);
 }
 
 export function spinSlotReels(): {
@@ -59,6 +99,8 @@ export function spinSlotReels(): {
   centerLine: [SymbolId, SymbolId, SymbolId];
   multiplier: number;
   winType: string | null;
+  bonusTriggered: boolean;
+  bonusMultiplier: number | null;
 } {
   const n = REEL_STRIP.length;
   const stops = [secureInt(0, n), secureInt(0, n), secureInt(0, n)];
@@ -69,8 +111,30 @@ export function spinSlotReels(): {
     [get(0, 1), get(1, 1), get(2, 1)],
   ];
   const centerLine: [SymbolId, SymbolId, SymbolId] = [grid[1][0], grid[1][1], grid[1][2]];
-  const { multiplier, winType } = evaluateLine(centerLine);
-  return { grid, centerLine, multiplier, winType };
+  let { multiplier, winType } = evaluateLine(centerLine);
+
+  let weedCount = 0;
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 3; c++) {
+      if (grid[r][c] === "WEED") weedCount++;
+    }
+  }
+
+  let bonusTriggered = false;
+  let bonusMultiplier: number | null = null;
+  if (weedCount >= 3) {
+    bonusTriggered = true;
+    bonusMultiplier = secureInt(30, 701); // 30x to 700x inclusive random bonus
+    if (bonusMultiplier >= multiplier) {
+      multiplier = bonusMultiplier;
+      winType = "BONUS_WEED";
+    }
+  } else if (weedCount === 2 && multiplier < 2) {
+    multiplier = 2;
+    winType = "SCATTER_WEED";
+  }
+
+  return { grid, centerLine, multiplier, winType, bonusTriggered, bonusMultiplier };
 }
 
 export async function getOrCreateDemoBalance(userId: string): Promise<number> {
@@ -120,6 +184,8 @@ export async function spinDemoSlot(userId: string | null, betAmount: number) {
     winAmount,
     multiplier: spin.multiplier,
     winType: spin.winType,
+    bonusTriggered: spin.bonusTriggered,
+    bonusMultiplier: spin.bonusMultiplier,
     grid: spin.grid,
     centerLine: spin.centerLine,
     balanceAfter,

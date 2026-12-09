@@ -10,7 +10,6 @@ const config: Config = {
         surface: "#121620",
         card: "#181E2C",
         gold: "#F5B82E",
-        emerald: "#10B981",
       },
     },
   },
