@@ -125,6 +125,24 @@ export function DemoSlot({
   const [showPaytable, setShowPaytable] = useState(false);
   const [confettiActive, setConfettiActive] = useState(false);
   const [statusText, setStatusText] = useState<string>("GOOD LUCK!");
+  const [slotConfig, setSlotConfig] = useState<{
+    enabled: boolean;
+    targetRtpBps: number;
+    minBetSantim: number;
+    maxBetSantim: number;
+  } | null>(null);
+
+  useEffect(() => {
+    apiFetch<{ enabled: boolean; targetRtpBps: number; minBetSantim: number; maxBetSantim: number }>("/games/slot/config")
+      .then((cfg) => {
+        setSlotConfig(cfg);
+        setBetAmount((prev) => Math.min(cfg.maxBetSantim, Math.max(cfg.minBetSantim, prev)));
+        if (!cfg.enabled) setStatusText("PAUSED BY ADMIN");
+      })
+      .catch(() => {
+        /* fallback */
+      });
+  }, []);
 
   const mountedRef = useRef(true);
   const timeoutsRef = useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -335,12 +353,19 @@ export function DemoSlot({
     if (!spinningRef.current) runSpin();
   };
 
+  const allowedBetSteps = useMemo(() => {
+    const filtered = BET_STEPS.filter(
+      (amt) => !slotConfig || (amt >= slotConfig.minBetSantim && amt <= slotConfig.maxBetSantim),
+    );
+    return filtered.length > 0 ? filtered : [slotConfig?.minBetSantim ?? 500];
+  }, [slotConfig]);
+
   const stepBet = (dir: -1 | 1) => {
     slotAudio.unlock();
     if (soundOn) slotAudio.playButtonClick();
-    const idx = BET_STEPS.indexOf(betAmount);
-    const nextIdx = Math.min(BET_STEPS.length - 1, Math.max(0, (idx === -1 ? 1 : idx) + dir));
-    setBetAmount(BET_STEPS[nextIdx]);
+    const idx = allowedBetSteps.indexOf(betAmount);
+    const nextIdx = Math.min(allowedBetSteps.length - 1, Math.max(0, (idx === -1 ? 0 : idx) + dir));
+    setBetAmount(allowedBetSteps[nextIdx]);
   };
 
   const handleReset = async () => {
@@ -663,10 +688,10 @@ export function DemoSlot({
               {/* Pragmatic Play Circular Spin Button + Nested Autoplay */}
               <div className="flex flex-col items-center shrink-0">
                 <button
-                  disabled={spinning}
+                  disabled={spinning || (slotConfig !== null && !slotConfig.enabled)}
                   onClick={runSpin}
                   className="w-12 h-12 sm:w-14 sm:h-14 shrink-0 rounded-full bg-gradient-to-b from-amber-300 via-[#F5B82E] to-amber-600 hover:brightness-110 active:scale-95 disabled:opacity-70 text-slate-950 border-2 border-white shadow-[0_0_20px_rgba(245,184,46,0.65)] flex items-center justify-center transition"
-                  title="SPIN (Spacebar)"
+                  title={slotConfig && !slotConfig.enabled ? "Paused by Admin" : "SPIN (Spacebar)"}
                 >
                   <RefreshCw className={`w-6 h-6 stroke-[2.6] ${spinning ? "animate-spin" : ""}`} />
                 </button>
@@ -732,7 +757,8 @@ export function DemoSlot({
         <div className="animate-tab-in rounded-md bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/10 p-3 space-y-2 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
             <span className="font-extrabold text-slate-900 dark:text-white">
-              Liquor Bar Paytable (3×3 Center Payline • Wild &amp; Scatter Bonus)
+              Liquor Bar Paytable (3×3 Center Payline • Wild &amp; Scatter Bonus • RTP{" "}
+              {((slotConfig?.targetRtpBps ?? 9646) / 100).toFixed(2)}%)
             </span>
             <span className="font-mono-num text-amber-700 dark:text-[#F5B82E] font-bold">
               3× Weed Leaf = 30x–700x Random Bonus • 2× Weed = 2x

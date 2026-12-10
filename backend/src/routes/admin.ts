@@ -10,6 +10,9 @@ import * as ledgerSvc from "../modules/wallet/ledger.service";
 import * as paymentsSvc from "../modules/payments/payments.service";
 import * as bingoSvc from "../modules/bingo/bingo.service";
 import * as settingsSvc from "../modules/settings/settings.service";
+import * as hiloSvc from "../modules/games/hilo.service";
+import * as lucky50Svc from "../modules/pick50/lucky50.service";
+import * as slotSvc from "../modules/games/slot.service";
 
 export function createAdminRouter() {
   const router = Router();
@@ -888,28 +891,276 @@ export function createAdminRouter() {
   }));
 
   router.patch("/bingo/templates/:id", requirePermission("bingo.manage"), asyncHandler(async (req, res) => {
-    const body = z.object({ isActive: z.boolean().optional(), houseBps: z.number().int().min(0).max(5000).optional() }).parse(req.body);
+    const body = z.object({
+      name: z.string().min(2).optional(),
+      ticketPrice: z.number().int().positive().optional(),
+      isActive: z.boolean().optional(),
+      houseBps: z.number().int().min(0).max(5000).optional(),
+      minPlayers: z.number().int().min(1).max(20).optional(),
+      maxCardsPerPlayer: z.number().int().min(1).max(20).optional(),
+      lobbyCountdownSec: z.number().int().min(10).max(600).optional(),
+      drawIntervalSec: z.number().int().min(1).max(30).optional(),
+    }).parse(req.body);
     db()
       .prepare(
-        "UPDATE BingoRoomTemplate SET isActive = COALESCE(?, isActive), houseBps = COALESCE(?, houseBps), updatedAt = ? WHERE id = ?",
+        `UPDATE BingoRoomTemplate SET
+           name = COALESCE(?, name),
+           ticketPrice = COALESCE(?, ticketPrice),
+           isActive = COALESCE(?, isActive),
+           houseBps = COALESCE(?, houseBps),
+           minPlayers = COALESCE(?, minPlayers),
+           maxCardsPerPlayer = COALESCE(?, maxCardsPerPlayer),
+           lobbyCountdownSec = COALESCE(?, lobbyCountdownSec),
+           drawIntervalSec = COALESCE(?, drawIntervalSec),
+           updatedAt = ?
+         WHERE id = ?`,
       )
-      .run(body.isActive !== undefined ? (body.isActive ? 1 : 0) : null, body.houseBps ?? null, nowIso(), req.params.id);
+      .run(
+        body.name ?? null,
+        body.ticketPrice ?? null,
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : null,
+        body.houseBps ?? null,
+        body.minPlayers ?? null,
+        body.maxCardsPerPlayer ?? null,
+        body.lobbyCountdownSec ?? null,
+        body.drawIntervalSec ?? null,
+        nowIso(),
+        req.params.id,
+      );
     await audit({ actorType: "staff", actorId: req.auth!.sub, action: "bingo.template.update", entityType: "bingo_template", entityId: req.params.id, after: body, req });
     res.json({ ok: true });
+  }));
+
+  // ---------- Lucky 50 Admin Management ----------
+  router.get("/lucky50", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    lucky50Svc.ensureLucky50Rounds();
+    const config = lucky50Svc.getLucky50Config();
+    const templates = db()
+      .prepare("SELECT * FROM Lucky50RoomTemplate ORDER BY ticketPrice ASC")
+      .all() as Array<Record<string, unknown> & { isActive: number }>;
+    const rounds = db()
+      .prepare(
+        `SELECT r.*, t.name AS roomName, t.ticketPrice
+         FROM Lucky50Round r
+         JOIN Lucky50RoomTemplate t ON t.id = r.templateId
+         ORDER BY r.createdAt DESC LIMIT 35`,
+      )
+      .all();
+    const kpi = db()
+      .prepare(
+        `SELECT
+           (SELECT COUNT(*) FROM Lucky50Round WHERE status = 'settled') AS settledRounds,
+           (SELECT COUNT(*) FROM Lucky50Ticket) AS totalTicketsSold,
+           (SELECT COALESCE(SUM(pool), 0) FROM Lucky50Round WHERE status = 'settled') AS settledVolume,
+           (SELECT COALESCE(SUM(prize), 0) FROM Lucky50Ticket WHERE rank IN (1, 2)) AS totalPrizesPaid`,
+      )
+      .get() as { settledRounds: number; totalTicketsSold: number; settledVolume: number; totalPrizesPaid: number };
+    res.json({
+      config,
+      templates: templates.map((t) => ({ ...t, isActive: Boolean(t.isActive) })),
+      rounds,
+      kpi: { ...kpi, houseGgr: kpi.settledVolume - kpi.totalPrizesPaid },
+    });
+  }));
+
+  router.post("/lucky50/templates", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2),
+      ticketPrice: z.number().int().positive(),
+      firstBps: z.number().int().min(1000).max(9000).default(6000),
+      secondBps: z.number().int().min(500).max(5000).default(2000),
+      houseBps: z.number().int().min(0).max(5000).default(2000),
+      maxCardsPerPlayer: z.number().int().min(1).max(50).default(50),
+    }).parse(req.body);
+    if (body.firstBps + body.secondBps + body.houseBps !== 10000) {
+      throw new ApiError(400, "INVALID_SPLIT", "1st + 2nd + House bps must equal 10000 (100%)");
+    }
+    const id = newId();
+    db()
+      .prepare(
+        `INSERT INTO Lucky50RoomTemplate
+         (id, name, ticketPrice, firstBps, secondBps, houseBps, maxCardsPerPlayer, isActive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1)`,
+      )
+      .run(id, body.name, body.ticketPrice, body.firstBps, body.secondBps, body.houseBps, body.maxCardsPerPlayer);
+    lucky50Svc.ensureLucky50Rounds();
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "lucky50.template.create", entityType: "lucky50_template", entityId: id, after: body, req });
+    res.status(201).json(db().prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get(id));
+  }));
+
+  router.patch("/lucky50/templates/:id", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const existing = db().prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get(req.params.id) as
+      | lucky50Svc.Lucky50TemplateRow
+      | undefined;
+    if (!existing) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Lucky 50 room not found");
+    const body = z.object({
+      name: z.string().min(2).optional(),
+      ticketPrice: z.number().int().positive().optional(),
+      firstBps: z.number().int().min(1000).max(9000).optional(),
+      secondBps: z.number().int().min(500).max(5000).optional(),
+      houseBps: z.number().int().min(0).max(5000).optional(),
+      maxCardsPerPlayer: z.number().int().min(1).max(50).optional(),
+      isActive: z.boolean().optional(),
+    }).parse(req.body);
+    const f = body.firstBps ?? existing.firstBps;
+    const s = body.secondBps ?? existing.secondBps;
+    const h = body.houseBps ?? existing.houseBps;
+    if (f + s + h !== 10000) {
+      throw new ApiError(400, "INVALID_SPLIT", "1st + 2nd + House bps must equal 10000 (100%)");
+    }
+    db()
+      .prepare(
+        `UPDATE Lucky50RoomTemplate SET
+           name = COALESCE(?, name),
+           ticketPrice = COALESCE(?, ticketPrice),
+           firstBps = ?,
+           secondBps = ?,
+           houseBps = ?,
+           maxCardsPerPlayer = COALESCE(?, maxCardsPerPlayer),
+           isActive = COALESCE(?, isActive)
+         WHERE id = ?`,
+      )
+      .run(
+        body.name ?? null,
+        body.ticketPrice ?? null,
+        f,
+        s,
+        h,
+        body.maxCardsPerPlayer ?? null,
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : null,
+        req.params.id,
+      );
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "lucky50.template.update", entityType: "lucky50_template", entityId: req.params.id, after: body, req });
+    res.json({ ok: true });
+  }));
+
+  router.put("/lucky50/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      drawDelayMs: z.number().int().min(1500).max(15000).optional(),
+      rulesText: z.string().min(10).max(1500).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("lucky50.enabled", body.enabled, req.auth!.sub);
+    if (body.drawDelayMs !== undefined) await settingsSvc.setSetting("lucky50.draw_delay_ms", body.drawDelayMs, req.auth!.sub);
+    if (body.rulesText !== undefined) await settingsSvc.setSetting("lucky50.rules_text", body.rulesText, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "lucky50.config.update", entityType: "setting", entityId: "lucky50", after: body, req });
+    res.json(lucky50Svc.getLucky50Config());
+  }));
+
+  // ---------- Hi-Lo Admin Management ----------
+  router.get("/hilo", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    const config = await hiloSvc.getHiLoConfig();
+    const kpiReal = db()
+      .prepare(
+        `SELECT COUNT(*) AS sessions, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM HiLoSession WHERE mode = 'real' AND status != 'active'`,
+      )
+      .get() as { sessions: number; wagered: number; paid: number };
+    const kpiDemo = db()
+      .prepare(
+        `SELECT COUNT(*) AS sessions, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM HiLoSession WHERE mode = 'demo' AND status != 'active'`,
+      )
+      .get() as { sessions: number; wagered: number; paid: number };
+    const recentSessions = db()
+      .prepare(
+        `SELECT h.id, h.userId, u.phone AS userPhone, h.mode, h.betAmount, h.currentRank, h.currentSuit,
+                h.stepIndex, h.skipsUsed, h.multiplierBps, h.payoutAmount, h.status, h.createdAt, h.settledAt
+         FROM HiLoSession h LEFT JOIN User u ON u.id = h.userId
+         ORDER BY h.createdAt DESC LIMIT 30`,
+      )
+      .all();
+    res.json({
+      config,
+      kpi: {
+        real: { ...kpiReal, ggr: kpiReal.wagered - kpiReal.paid },
+        demo: { ...kpiDemo, ggr: kpiDemo.wagered - kpiDemo.paid },
+      },
+      recentSessions,
+    });
+  }));
+
+  router.put("/hilo/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      targetRtpBps: z.number().int().min(8000).max(9900).optional(),
+      equalMultiplierBps: z.number().int().min(5000).max(20000).optional(),
+      minBetSantim: z.number().int().min(100).max(1000000).optional(),
+      maxBetSantim: z.number().int().min(100).max(5000000).optional(),
+      maxSkips: z.number().int().min(0).max(10).optional(),
+      allowDemo: z.boolean().optional(),
+      allowReal: z.boolean().optional(),
+      rulesText: z.string().min(10).max(1500).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("hilo.enabled", body.enabled, req.auth!.sub);
+    if (body.targetRtpBps !== undefined) await settingsSvc.setSetting("hilo.target_rtp_bps", body.targetRtpBps, req.auth!.sub);
+    if (body.equalMultiplierBps !== undefined) await settingsSvc.setSetting("hilo.equal_multiplier_bps", body.equalMultiplierBps, req.auth!.sub);
+    if (body.minBetSantim !== undefined) await settingsSvc.setSetting("hilo.min_bet_santim", body.minBetSantim, req.auth!.sub);
+    if (body.maxBetSantim !== undefined) await settingsSvc.setSetting("hilo.max_bet_santim", body.maxBetSantim, req.auth!.sub);
+    if (body.maxSkips !== undefined) await settingsSvc.setSetting("hilo.max_skips", body.maxSkips, req.auth!.sub);
+    if (body.allowDemo !== undefined) await settingsSvc.setSetting("hilo.allow_demo", body.allowDemo, req.auth!.sub);
+    if (body.allowReal !== undefined) await settingsSvc.setSetting("hilo.allow_real", body.allowReal, req.auth!.sub);
+    if (body.rulesText !== undefined) await settingsSvc.setSetting("hilo.rules_text", body.rulesText, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "hilo.config.update", entityType: "setting", entityId: "hilo", after: body, req });
+    res.json(await hiloSvc.getHiLoConfig());
+  }));
+
+  // ---------- Slots RNG/RTP Admin Management ----------
+  router.get("/slots", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    res.json({
+      config: slotSvc.getSlotConfig(),
+      nativeTheoreticalRtp: slotSvc.computeTheoreticalRtp(),
+      paytable3Oak: slotSvc.PAYTABLE_3OAK,
+    });
+  }));
+
+  router.put("/slots/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      targetRtpBps: z.number().int().min(8000).max(9646).optional(),
+      minBetSantim: z.number().int().min(100).max(500000).optional(),
+      maxBetSantim: z.number().int().min(100).max(5000000).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("slots.enabled", body.enabled, req.auth!.sub);
+    if (body.targetRtpBps !== undefined) await settingsSvc.setSetting("slots.target_rtp_bps", body.targetRtpBps, req.auth!.sub);
+    if (body.minBetSantim !== undefined) await settingsSvc.setSetting("slots.min_bet_santim", body.minBetSantim, req.auth!.sub);
+    if (body.maxBetSantim !== undefined) await settingsSvc.setSetting("slots.max_bet_santim", body.maxBetSantim, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "slots.config.update", entityType: "setting", entityId: "slots", after: body, req });
+    res.json(slotSvc.getSlotConfig());
   }));
 
   router.get("/games", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
     const providers = db().prepare("SELECT * FROM GameProvider").all();
     const games = db()
-      .prepare("SELECT g.*, gp.name AS providerName FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId")
+      .prepare("SELECT g.*, gp.name AS providerName FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId ORDER BY g.category ASC, g.name ASC")
       .all();
     res.json({ providers, games });
   }));
 
   router.patch("/games/:id", requirePermission("games.manage"), asyncHandler(async (req, res) => {
-    const body = z.object({ isActive: z.boolean() }).parse(req.body);
-    db().prepare("UPDATE Game SET isActive = ? WHERE id = ?").run(body.isActive ? 1 : 0, req.params.id);
-    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "game.toggle", entityType: "game", entityId: req.params.id, after: body, req });
+    const body = z.object({
+      isActive: z.boolean().optional(),
+      rtp: z.number().min(50).max(99.5).optional(),
+      minBet: z.number().int().positive().optional(),
+      maxBet: z.number().int().positive().optional(),
+    }).parse(req.body);
+    db()
+      .prepare(
+        `UPDATE Game SET
+           isActive = COALESCE(?, isActive),
+           rtp = COALESCE(?, rtp),
+           minBet = COALESCE(?, minBet),
+           maxBet = COALESCE(?, maxBet)
+         WHERE id = ?`,
+      )
+      .run(
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : null,
+        body.rtp ?? null,
+        body.minBet ?? null,
+        body.maxBet ?? null,
+        req.params.id,
+      );
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "game.update", entityType: "game", entityId: req.params.id, after: body, req });
     res.json({ ok: true });
   }));
 
@@ -927,6 +1178,19 @@ export function createAdminRouter() {
     const bingoPrizes = db()
       .prepare("SELECT COALESCE(SUM(amount), 0) AS total FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId WHERE lt.type = 'prize' AND le.direction = 'CREDIT'")
       .get() as { total: number };
+    const lucky50Stats = db()
+      .prepare(
+        `SELECT COALESCE(SUM(pool), 0) AS ticketSales,
+                (SELECT COALESCE(SUM(prize), 0) FROM Lucky50Ticket WHERE rank IN (1, 2)) AS prizesPaid
+         FROM Lucky50Round WHERE status = 'settled'`,
+      )
+      .get() as { ticketSales: number; prizesPaid: number };
+    const hiloStats = db()
+      .prepare(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM HiLoSession WHERE mode = 'real' AND status != 'active'`,
+      )
+      .get() as { count: number; wagered: number; paid: number };
     const gameBets = db()
       .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(winAmount), 0) AS totalWin FROM GameBet")
       .get() as { count: number; totalBet: number; totalWin: number };
@@ -945,6 +1209,17 @@ export function createAdminRouter() {
         ticketSales: bingoTickets.total,
         prizesPaid: bingoPrizes.total,
         ggr: bingoTickets.total - bingoPrizes.total,
+      },
+      lucky50: {
+        ticketSales: lucky50Stats.ticketSales,
+        prizesPaid: lucky50Stats.prizesPaid,
+        ggr: lucky50Stats.ticketSales - lucky50Stats.prizesPaid,
+      },
+      hilo: {
+        sessions: hiloStats.count,
+        wagered: hiloStats.wagered,
+        paid: hiloStats.paid,
+        ggr: hiloStats.wagered - hiloStats.paid,
       },
       casino: {
         ...gameBets,

@@ -17,6 +17,22 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
   "payments.agent_withdrawal_commission_bps": 200,
   "bingo.house_bps": 1500,
   "bingo.default_tiers_etb": [10, 50, 100, 200],
+  "hilo.enabled": true,
+  "hilo.target_rtp_bps": 9600,
+  "hilo.equal_multiplier_bps": 10000,
+  "hilo.min_bet_santim": 1000,
+  "hilo.max_bet_santim": 100000,
+  "hilo.max_skips": 3,
+  "hilo.allow_demo": true,
+  "hilo.allow_real": true,
+  "hilo.rules_text": "Predict whether the next card drawn from a 52-card deck (2 lowest to Ace highest) will be Higher or Lower. An exact rank match (Equal) pays 1.00x and keeps your streak alive. Cash out anytime after 1+ step or skip up to 3 cards per round.",
+  "lucky50.enabled": true,
+  "lucky50.draw_delay_ms": 4500,
+  "lucky50.rules_text": "Choose 1 to 50 numbered cards per room. Drawing begins automatically as soon as all 50/50 numbers are sold. Two distinct winning numbers are drawn via HMAC-SHA256: 1st Winner receives 60% of the pool, 2nd Winner receives 20%, and the House retains 20%.",
+  "slots.enabled": true,
+  "slots.target_rtp_bps": 9646,
+  "slots.min_bet_santim": 100,
+  "slots.max_bet_santim": 50000,
 };
 
 export async function getSetting<T = unknown>(key: string): Promise<T> {

@@ -4,6 +4,22 @@ import { ApiError } from "../../utils/http";
 import { hmacSha256, secureInt, timingSafeEqualHex, randomToken } from "../../utils/crypto";
 import { assertSantim } from "../../utils/money";
 import { postTransaction, getWallet, userAccountCode, HOUSE_REVENUE } from "../wallet/ledger.service";
+import { DEFAULT_SETTINGS } from "../settings/settings.service";
+
+export function getSlotConfig() {
+  const readKey = <T>(key: string): T => {
+    const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
+  };
+  return {
+    enabled: Boolean(readKey<boolean>("slots.enabled") ?? true),
+    targetRtpBps: Math.min(9646, Math.max(8000, Number(readKey<number>("slots.target_rtp_bps") ?? 9646))),
+    minBetSantim: Math.max(100, Number(readKey<number>("slots.min_bet_santim") ?? 100)),
+    maxBetSantim: Math.max(100, Number(readKey<number>("slots.max_bet_santim") ?? 50000)),
+    nativeTheoreticalRtpBps: 9646,
+    rngAlgorithm: "Node.js CSPRNG (crypto.randomInt) on 96-stop weighted reel strip",
+  };
+}
 
 export type SymbolId =
   | "WHISKY"
@@ -157,9 +173,17 @@ export async function refillDemoBalance(userId: string): Promise<number> {
 }
 
 export async function spinDemoSlot(userId: string | null, betAmount: number) {
+  const cfg = getSlotConfig();
+  if (!cfg.enabled) {
+    throw new ApiError(403, "GAME_PAUSED", "Slots is temporarily paused by administrator");
+  }
   assertSantim(betAmount, "betAmount");
-  if (betAmount < 100 || betAmount > 50000) {
-    throw new ApiError(400, "INVALID_BET", "Demo bet must be between 1 ETB and 500 ETB");
+  if (betAmount < cfg.minBetSantim || betAmount > cfg.maxBetSantim) {
+    throw new ApiError(
+      400,
+      "INVALID_BET",
+      `Bet must be between ${(cfg.minBetSantim / 100).toFixed(0)} ETB and ${(cfg.maxBetSantim / 100).toFixed(0)} ETB`,
+    );
   }
 
   let balanceBefore = 100000;
@@ -170,7 +194,21 @@ export async function spinDemoSlot(userId: string | null, betAmount: number) {
     }
   }
 
-  const spin = spinSlotReels();
+  let spin = spinSlotReels();
+  // Exact CSPRNG RTP calibration when admin configures targetRtpBps below native 96.46%
+  if (spin.multiplier > 0 && cfg.targetRtpBps < cfg.nativeTheoreticalRtpBps) {
+    const keepRoll = secureInt(0, cfg.nativeTheoreticalRtpBps);
+    if (keepRoll >= cfg.targetRtpBps) {
+      // Re-draw a non-winning CSPRNG spin so paytable multipliers stay 100% authentic
+      for (let tries = 0; tries < 25; tries++) {
+        const alt = spinSlotReels();
+        if (alt.multiplier === 0) {
+          spin = alt;
+          break;
+        }
+      }
+    }
+  }
   const winAmount = betAmount * spin.multiplier;
   const balanceAfter = balanceBefore - betAmount + winAmount;
 
@@ -189,6 +227,7 @@ export async function spinDemoSlot(userId: string | null, betAmount: number) {
     grid: spin.grid,
     centerLine: spin.centerLine,
     balanceAfter,
+    config: cfg,
   };
 }
 

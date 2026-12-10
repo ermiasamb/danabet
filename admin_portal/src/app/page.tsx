@@ -196,7 +196,7 @@ export default function AdminControlCenter() {
       { id: "agents", label: "Agents & Commissions", group: "Finance", icon: <Building2 className="w-4 h-4" />, visible: hasPerm(staff, "agents.manage") },
       { id: "ledger", label: "Double-Entry Ledger", group: "Finance", icon: <BookOpen className="w-4 h-4" />, visible: hasPerm(staff, "ledger.view") },
       { id: "reports", label: "GGR & Financial Reports", group: "Finance", icon: <BarChart3 className="w-4 h-4" />, visible: hasPerm(staff, "reports.view") },
-      { id: "games", label: "Bingo & Casino Catalog", group: "Gaming", icon: <Sparkles className="w-4 h-4" />, visible: hasPerm(staff, "bingo.manage") || hasPerm(staff, "games.manage") },
+      { id: "games", label: "Games, Rules & RTP", group: "Gaming", icon: <Sparkles className="w-4 h-4" />, visible: hasPerm(staff, "bingo.manage") || hasPerm(staff, "games.manage") },
       { id: "rbac", label: "RBAC: Users & Roles", group: "Governance", icon: <Shield className="w-4 h-4" />, visible: hasPerm(staff, "rbac.manage") },
       { id: "settings", label: "System Configuration", group: "Governance", icon: <Settings className="w-4 h-4" />, visible: hasPerm(staff, "settings.manage") },
       { id: "audit", label: "Audit, Risk & 2FA", group: "Governance", icon: <ShieldAlert className="w-4 h-4" />, visible: hasPerm(staff, "audit.view") || staff.role === "agent" },

@@ -2,21 +2,26 @@ import type { Request, Response, NextFunction } from "express";
 import { db, newId } from "../db";
 import { ApiError } from "../utils/http";
 
-export async function requireIdempotencyKey(req: Request, res: Response, next: NextFunction) {
-  const key = req.headers["idempotency-key"] as string | undefined;
-  if (!key) throw new ApiError(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required");
-  if (key.length < 8 || key.length > 128) {
-    throw new ApiError(400, "IDEMPOTENCY_KEY_INVALID", "Idempotency-Key must be 8-128 chars");
+export function requireIdempotencyKey(req: Request, res: Response, next: NextFunction) {
+  try {
+    const key = req.headers["idempotency-key"] as string | undefined;
+    if (!key) throw new ApiError(400, "IDEMPOTENCY_KEY_REQUIRED", "Idempotency-Key header is required");
+    if (key.length < 8 || key.length > 128) {
+      throw new ApiError(400, "IDEMPOTENCY_KEY_INVALID", "Idempotency-Key must be 8-128 chars");
+    }
+    const existing = db().prepare("SELECT response FROM IdempotencyKey WHERE key = ?").get(key) as
+      | { response: string | null }
+      | undefined;
+    if (existing?.response) {
+      res.setHeader("Idempotency-Replayed", "true");
+      res.status(200).json(JSON.parse(existing.response));
+      return;
+    }
+    (req as Request & { idempotencyKey?: string }).idempotencyKey = key;
+    next();
+  } catch (err) {
+    next(err);
   }
-  const existing = db().prepare("SELECT response FROM IdempotencyKey WHERE key = ?").get(key) as
-    | { response: string | null }
-    | undefined;
-  if (existing?.response) {
-    res.setHeader("Idempotency-Replayed", "true");
-    return res.status(200).json(JSON.parse(existing.response));
-  }
-  (req as Request & { idempotencyKey?: string }).idempotencyKey = key;
-  next();
 }
 
 export async function saveIdempotencyResponse(req: Request, body: unknown) {

@@ -8,6 +8,8 @@ interface ReportData {
   deposits: { count: number; total: number; commission: number };
   withdrawals: { count: number; total: number; commission: number };
   bingo: { ticketSales: number; prizesPaid: number; ggr: number };
+  lucky50?: { ticketSales: number; prizesPaid: number; ggr: number };
+  hilo?: { sessions: number; wagered: number; paid: number; ggr: number };
   casino: { count: number; totalBet: number; totalWin: number; ggr: number };
   byTxType: Array<{ type: string; txCount: number; volume: number }>;
 }
@@ -23,7 +25,8 @@ export function ReportsView({ token, onToast }: { token: string; onToast: (m: st
 
   if (!data) return <div className="p-6 text-xs text-slate-400">Loading financial &amp; GGR reports...</div>;
 
-  const totalGgr = data.bingo.ggr + data.casino.ggr;
+  const totalGgr =
+    data.bingo.ggr + (data.lucky50?.ggr ?? 0) + (data.hilo?.ggr ?? 0) + data.casino.ggr;
 
   return (
     <div className="space-y-6">
@@ -32,7 +35,7 @@ export function ReportsView({ token, onToast }: { token: string; onToast: (m: st
           <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
             <BarChart3 className="w-5 h-5 text-[#F5B82E]" /> Financial &amp; GGR Reports
           </h2>
-          <p className="text-xs text-slate-400">Gross Gaming Revenue across 75-Ball Bingo &amp; Casino plus cash-flow reconciliation.</p>
+          <p className="text-xs text-slate-400">Gross Gaming Revenue across Bingo, Lucky 50, Hi-Lo, and Casino plus cash-flow reconciliation.</p>
         </div>
         <button
           onClick={() => downloadCsv(`danabet-ggr-report-${new Date().toISOString().slice(0, 10)}.csv`, data.byTxType)}
@@ -42,22 +45,32 @@ export function ReportsView({ token, onToast }: { token: string; onToast: (m: st
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-[#0E131F] border border-white/[0.08] rounded-md p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
           <div className="text-xs text-slate-400">Combined GGR</div>
           <div className="text-xl font-black text-[#F5B82E] font-mono-num mt-1">{formatEtb(totalGgr)}</div>
         </div>
-        <div className="bg-[#0E131F] border border-white/[0.08] rounded-md p-4">
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
           <div className="text-xs text-slate-400">Bingo GGR</div>
           <div className="text-xl font-black text-emerald-400 font-mono-num mt-1">{formatEtb(data.bingo.ggr)}</div>
           <div className="text-[10px] text-slate-500 mt-1">Sales: {formatEtb(data.bingo.ticketSales)}</div>
         </div>
-        <div className="bg-[#0E131F] border border-white/[0.08] rounded-md p-4">
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
+          <div className="text-xs text-slate-400">Lucky 50 GGR</div>
+          <div className="text-xl font-black text-amber-400 font-mono-num mt-1">{formatEtb(data.lucky50?.ggr ?? 0)}</div>
+          <div className="text-[10px] text-slate-500 mt-1">Sales: {formatEtb(data.lucky50?.ticketSales ?? 0)}</div>
+        </div>
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
+          <div className="text-xs text-slate-400">Hi-Lo Real GGR</div>
+          <div className="text-xl font-black text-violet-400 font-mono-num mt-1">{formatEtb(data.hilo?.ggr ?? 0)}</div>
+          <div className="text-[10px] text-slate-500 mt-1">{data.hilo?.sessions ?? 0} hands · Vol: {formatEtb(data.hilo?.wagered ?? 0)}</div>
+        </div>
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
           <div className="text-xs text-slate-400">Casino GGR</div>
           <div className="text-xl font-black text-sky-400 font-mono-num mt-1">{formatEtb(data.casino.ggr)}</div>
           <div className="text-[10px] text-slate-500 mt-1">{data.casino.count} bets · Vol: {formatEtb(data.casino.totalBet)}</div>
         </div>
-        <div className="bg-[#0E131F] border border-white/[0.08] rounded-md p-4">
+        <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
           <div className="text-xs text-slate-400">Net Cash Flow (Dep - Wd)</div>
           <div className="text-xl font-black text-white font-mono-num mt-1">
             {formatEtb(data.deposits.total - data.withdrawals.total)}

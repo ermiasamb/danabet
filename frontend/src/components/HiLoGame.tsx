@@ -60,6 +60,18 @@ interface HiLoSessionState {
 
 const STAKE_CHIPS = [1000, 2000, 5000, 10000, 20000, 50000, 100000]; // 10..1000 ETB
 
+interface HiLoPublicConfig {
+  enabled: boolean;
+  targetRtpBps: number;
+  equalMultiplierBps: number;
+  minBetSantim: number;
+  maxBetSantim: number;
+  maxSkips: number;
+  allowDemo: boolean;
+  allowReal: boolean;
+  rulesText: string;
+}
+
 function suitSymbol(suit: HiLoSuit) {
   if (suit === "H") return "♥";
   if (suit === "D") return "♦";
@@ -97,6 +109,19 @@ export function HiLoGame({
   const [confetti, setConfetti] = useState(false);
   const [banner, setBanner] = useState<string>("Pick a stake and deal your opening card!");
   const [cardAnimKey, setCardAnimKey] = useState(0);
+  const [gameConfig, setGameConfig] = useState<HiLoPublicConfig | null>(null);
+
+  useEffect(() => {
+    apiFetch<HiLoPublicConfig>("/games/hilo/config")
+      .then((cfg) => {
+        setGameConfig(cfg);
+        setBetAmount((prev) => Math.min(cfg.maxBetSantim, Math.max(cfg.minBetSantim, prev)));
+        if (!cfg.allowDemo && cfg.allowReal) setMode("real");
+      })
+      .catch(() => {
+        /* fallback to defaults */
+      });
+  }, []);
 
   const loadActive = useCallback(async () => {
     if (!token) return;
@@ -252,33 +277,43 @@ export function HiLoGame({
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-emerald-400/20">
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded bg-black/50 border border-amber-400/35 p-0.5">
-              {(["demo", "real"] as const).map((m) => (
-                <button
-                  key={m}
-                  disabled={Boolean(isPlaying)}
-                  onClick={() => {
-                    if (m === "real" && !token) {
-                      onRequireAuth();
-                      return;
-                    }
-                    setSession(null);
-                    setMode(m);
-                  }}
-                  className={`px-3 py-1 rounded text-[11px] font-black uppercase tracking-wider transition disabled:opacity-50 ${
-                    mode === m
-                      ? m === "real"
-                        ? "bg-emerald-500 text-slate-950"
-                        : "bg-[#F5B82E] text-slate-950"
-                      : "text-slate-300 hover:text-white"
-                  }`}
-                >
-                  {m === "real" ? "REAL ETB" : "DEMO PLAY"}
-                </button>
-              ))}
+              {(["demo", "real"] as const).map((m) => {
+                const modeBlocked =
+                  (m === "demo" && gameConfig && !gameConfig.allowDemo) ||
+                  (m === "real" && gameConfig && !gameConfig.allowReal);
+                return (
+                  <button
+                    key={m}
+                    disabled={Boolean(isPlaying) || Boolean(modeBlocked)}
+                    onClick={() => {
+                      if (m === "real" && !token) {
+                        onRequireAuth();
+                        return;
+                      }
+                      setSession(null);
+                      setMode(m);
+                    }}
+                    className={`px-3 py-1 rounded text-[11px] font-black uppercase tracking-wider transition disabled:opacity-40 ${
+                      mode === m
+                        ? m === "real"
+                          ? "bg-emerald-500 text-slate-950"
+                          : "bg-[#F5B82E] text-slate-950"
+                        : "text-slate-300 hover:text-white"
+                    }`}
+                  >
+                    {m === "real" ? "REAL ETB" : "DEMO PLAY"}
+                  </button>
+                );
+              })}
             </div>
             <span className="px-2.5 py-1 rounded bg-amber-400/15 border border-amber-400/40 text-[10px] font-black text-amber-300 uppercase">
-              EQUAL = 1.00x WIN
+              EQUAL = {((gameConfig?.equalMultiplierBps ?? 10000) / 10000).toFixed(2)}x WIN
             </span>
+            {gameConfig && !gameConfig.enabled && (
+              <span className="px-2.5 py-1 rounded bg-rose-500/20 border border-rose-400/40 text-[10px] font-black text-rose-300 uppercase">
+                PAUSED BY ADMIN
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -435,11 +470,19 @@ export function HiLoGame({
               </>
             ) : (
               <div className="space-y-2.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
-                  Select Stake ({formatEtb(betAmount)})
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  <span>Select Stake ({formatEtb(betAmount)})</span>
+                  {gameConfig && (
+                    <span className="text-[10px] text-slate-400 font-mono-num">
+                      {formatEtb(gameConfig.minBetSantim)}–{formatEtb(gameConfig.maxBetSantim)}
+                    </span>
+                  )}
                 </div>
                 <div className="grid grid-cols-4 gap-1.5">
-                  {STAKE_CHIPS.map((amt) => (
+                  {STAKE_CHIPS.filter(
+                    (amt) =>
+                      !gameConfig || (amt >= gameConfig.minBetSantim && amt <= gameConfig.maxBetSantim),
+                  ).map((amt) => (
                     <button
                       key={amt}
                       onClick={() => setBetAmount(amt)}
@@ -454,12 +497,16 @@ export function HiLoGame({
                   ))}
                 </div>
                 <button
-                  disabled={busy}
+                  disabled={busy || (gameConfig !== null && !gameConfig.enabled)}
                   onClick={handleStart}
                   className="w-full py-3.5 rounded bg-gradient-to-r from-[#FFE074] via-[#F5B82E] to-amber-500 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm flex items-center justify-center gap-2 shadow-xl transition active:scale-[0.98]"
                 >
                   <Sparkles className="w-4 h-4" />
-                  {busy ? "DEALING..." : `DEAL & BET ${formatEtb(betAmount)}`}
+                  {gameConfig && !gameConfig.enabled
+                    ? "GAME PAUSED BY ADMIN"
+                    : busy
+                      ? "DEALING..."
+                      : `DEAL & BET ${formatEtb(betAmount)}`}
                 </button>
               </div>
             )}
@@ -470,6 +517,11 @@ export function HiLoGame({
         <div className="relative z-10 rounded bg-black/60 border border-amber-400/35 px-3.5 py-2 text-center text-xs font-extrabold text-amber-200">
           {banner}
         </div>
+        {gameConfig?.rulesText && (
+          <div className="relative z-10 mt-2 text-[11px] text-slate-300/80 text-center">
+            {gameConfig.rulesText}
+          </div>
+        )}
 
         {/* CARD HISTORY TRAIL */}
         {session && session.history.length > 0 && (

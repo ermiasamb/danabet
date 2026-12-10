@@ -30,6 +30,36 @@ export function ensureLucky50Seeded() {
   ensureLucky50Rounds();
 }
 
+export function ensureOriginalGamesSeeded() {
+  let prov = db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get() as { id: string } | undefined;
+  if (!prov) {
+    const id = newId();
+    db()
+      .prepare("INSERT OR IGNORE INTO GameProvider (id, slug, name, adapter) VALUES (?, 'danabet-native', 'Danabet Originals', 'demo')")
+      .run(id);
+    prov = db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get() as { id: string } | undefined;
+  }
+  if (!prov) return;
+
+  const catalog = [
+    { slug: "addis-fortune-slot", name: "Addis Bar 3x3 Slots", category: "slots", rtp: 96.46, minBet: 100, maxBet: 50000 },
+    { slug: "danabet-hilo", name: "Danabet Hi-Lo (Cards)", category: "instant", rtp: 96.0, minBet: 1000, maxBet: 100000 },
+    { slug: "danabet-lucky50", name: "Lucky 50 (Pool Draw)", category: "lottery", rtp: 80.0, minBet: 1000, maxBet: 100000 },
+    { slug: "danabet-bingo", name: "75-Ball Room Bingo", category: "bingo", rtp: 85.0, minBet: 1000, maxBet: 20000 },
+  ];
+  for (const g of catalog) {
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet, isActive)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+      )
+      .run(newId(), g.slug, g.name, prov.id, g.category, g.rtp, g.minBet, g.maxBet);
+  }
+  db()
+    .prepare("UPDATE Game SET rtp = 96.46 WHERE slug = 'addis-fortune-slot' AND rtp = 96.0")
+    .run();
+}
+
 export async function ensureSeeded() {
   initDb();
   await seedDefaultSettings();
@@ -128,6 +158,7 @@ export async function ensureSeeded() {
   }
 
   ensureLucky50Seeded();
+  ensureOriginalGamesSeeded();
 
   const existingAdmin = db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();
   if (existingAdmin) return;
@@ -219,23 +250,13 @@ export async function ensureSeeded() {
     await createRound(tplId);
   }
 
-  const demoProvId = newId();
   const mockProvId = newId();
   db()
-    .prepare("INSERT INTO GameProvider (id, slug, name, adapter) VALUES (?, 'danabet-native', 'Danabet Originals', 'demo')")
-    .run(demoProvId);
-  db()
-    .prepare("INSERT INTO GameProvider (id, slug, name, adapter) VALUES (?, 'mock-aggregator', 'Mock Aggregator Studio', 'mock_aggregator')")
+    .prepare("INSERT OR IGNORE INTO GameProvider (id, slug, name, adapter) VALUES (?, 'mock-aggregator', 'Mock Aggregator Studio', 'mock_aggregator')")
     .run(mockProvId);
-
   db()
     .prepare(
-      "INSERT INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'addis-fortune-slot', 'Addis Fortune 3x3', ?, 'slots', 96.0, 100, 50000)",
-    )
-    .run(newId(), demoProvId);
-  db()
-    .prepare(
-      "INSERT INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'axum-crown-real', 'Axum Crown (Aggregator)', ?, 'slots', 96.2, 500, 100000)",
+      "INSERT OR IGNORE INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'axum-crown-real', 'Axum Crown (Aggregator)', ?, 'slots', 96.2, 500, 100000)",
     )
     .run(newId(), mockProvId);
 }

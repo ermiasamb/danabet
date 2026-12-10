@@ -70,6 +70,7 @@ export function Lucky50Hall({
 }) {
   const [rooms, setRooms] = useState<Lucky50Room[]>([]);
   const [myHistory, setMyHistory] = useState<Lucky50HistoryItem[]>([]);
+  const [luckyConfig, setLuckyConfig] = useState<{ enabled: boolean; drawDelayMs: number; rulesText: string } | null>(null);
   const [selectedTplId, setSelectedTplId] = useState<string | null>(null);
   const [stagedNumbers, setStagedNumbers] = useState<number[]>([]);
   const [buying, setBuying] = useState(false);
@@ -80,11 +81,16 @@ export function Lucky50Hall({
 
   const loadRooms = useCallback(async () => {
     try {
-      const data = await apiFetch<{ rooms: Lucky50Room[]; myHistory: Lucky50HistoryItem[] }>("/lucky50/rooms", {
+      const data = await apiFetch<{
+        rooms: Lucky50Room[];
+        myHistory: Lucky50HistoryItem[];
+        config?: { enabled: boolean; drawDelayMs: number; rulesText: string };
+      }>("/lucky50/rooms", {
         token,
       });
       setRooms(data.rooms);
       setMyHistory(data.myHistory ?? []);
+      if (data.config) setLuckyConfig(data.config);
       setSelectedTplId((prev) => prev ?? data.rooms[0]?.template.id ?? null);
     } catch {
       /* ignore transient */
@@ -190,6 +196,7 @@ export function Lucky50Hall({
       }>(`/lucky50/rounds/${activeRoom.round.id}/buy`, {
         method: "POST",
         token,
+        idempotent: true,
         body: JSON.stringify({ cardNumbers: stagedNumbers }),
       });
       setStagedNumbers([]);
@@ -459,16 +466,23 @@ export function Lucky50Hall({
             </div>
 
             <button
-              disabled={buying || stagedNumbers.length === 0 || round.status !== "lobby"}
+              disabled={buying || stagedNumbers.length === 0 || round.status !== "lobby" || (luckyConfig !== null && !luckyConfig.enabled)}
               onClick={handleBuy}
               className="w-full py-3 rounded bg-gradient-to-r from-[#F5B82E] to-amber-500 hover:brightness-105 disabled:opacity-45 text-slate-950 font-black text-xs sm:text-sm shadow-md transition active:scale-[0.98]"
             >
-              {buying
-                ? "PURCHASING..."
-                : stagedNumbers.length === 0
-                  ? "SELECT NUMBERS TO BUY"
-                  : `BUY ${stagedNumbers.length} CARD${stagedNumbers.length > 1 ? "S" : ""} • ${formatEtb(totalCost)}`}
+              {luckyConfig && !luckyConfig.enabled
+                ? "LUCKY 50 PAUSED BY ADMIN"
+                : buying
+                  ? "PURCHASING..."
+                  : stagedNumbers.length === 0
+                    ? "SELECT NUMBERS TO BUY"
+                    : `BUY ${stagedNumbers.length} CARD${stagedNumbers.length > 1 ? "S" : ""} • ${formatEtb(totalCost)}`}
             </button>
+            {luckyConfig?.rulesText && (
+              <div className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
+                {luckyConfig.rulesText}
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200 dark:border-white/[0.06]">
               <span className="flex items-center gap-1">

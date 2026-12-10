@@ -3,6 +3,7 @@ import { ApiError } from "../../utils/http";
 import { hmacSha256, randomToken, sha256Hex } from "../../utils/crypto";
 import { assertSantim } from "../../utils/money";
 import { getWallet, HOUSE_REVENUE, postTransaction, userAccountCode } from "../wallet/ledger.service";
+import { getSetting } from "../settings/settings.service";
 
 export type HiLoSuit = "S" | "H" | "D" | "C";
 export type HiLoMode = "demo" | "real";
@@ -23,8 +24,49 @@ export interface HiLoOdds {
   equalChancePct: number;
 }
 
+export interface HiLoConfig {
+  enabled: boolean;
+  targetRtpBps: number;
+  equalMultiplierBps: number;
+  minBetSantim: number;
+  maxBetSantim: number;
+  maxSkips: number;
+  allowDemo: boolean;
+  allowReal: boolean;
+  rulesText: string;
+  rngAlgorithm: string;
+}
+
 const SUITS: HiLoSuit[] = ["S", "H", "D", "C"];
-const MAX_SKIPS = 3;
+
+export async function getHiLoConfig(): Promise<HiLoConfig> {
+  const [enabled, targetRtpBps, equalMultiplierBps, minBetSantim, maxBetSantim, maxSkips, allowDemo, allowReal, rulesText] =
+    await Promise.all([
+      getSetting<boolean>("hilo.enabled"),
+      getSetting<number>("hilo.target_rtp_bps"),
+      getSetting<number>("hilo.equal_multiplier_bps"),
+      getSetting<number>("hilo.min_bet_santim"),
+      getSetting<number>("hilo.max_bet_santim"),
+      getSetting<number>("hilo.max_skips"),
+      getSetting<boolean>("hilo.allow_demo"),
+      getSetting<boolean>("hilo.allow_real"),
+      getSetting<string>("hilo.rules_text"),
+    ]);
+  return {
+    enabled: Boolean(enabled ?? true),
+    targetRtpBps: Number(targetRtpBps ?? 9600),
+    equalMultiplierBps: Number(equalMultiplierBps ?? 10000),
+    minBetSantim: Number(minBetSantim ?? 1000),
+    maxBetSantim: Number(maxBetSantim ?? 100000),
+    maxSkips: Number(maxSkips ?? 3),
+    allowDemo: Boolean(allowDemo ?? true),
+    allowReal: Boolean(allowReal ?? true),
+    rulesText:
+      rulesText ||
+      "Predict Higher or Lower on a 52-card deck. Equal rank pays 1.00x and keeps your streak alive.",
+    rngAlgorithm: "Node.js CSPRNG + HMAC-SHA256 Commit-Reveal",
+  };
+}
 
 export function rankToLabel(rank: number): string {
   if (rank === 11) return "J";
@@ -34,18 +76,19 @@ export function rankToLabel(rank: number): string {
   return String(rank);
 }
 
-export function getHiLoOdds(rank: number): HiLoOdds {
+export function getHiLoOdds(rank: number, targetRtpBps = 9600, equalMultiplierBps = 10000): HiLoOdds {
   const nHigh = Math.max(0, 14 - rank);
   const nLow = Math.max(0, rank - 2);
-  // Equal pays 1.00x (1/13 chance). Target ~96% RTP across high/low outcomes:
-  // EV = (n/13)*M + (1/13)*1.0 = 0.96 => M = 11.48 / n, floored at 1.02x for 2/A edges.
-  const highMultiplier = nHigh > 0 ? Math.max(1.02, Number((11.48 / nHigh).toFixed(2))) : null;
-  const lowMultiplier = nLow > 0 ? Math.max(1.02, Number((11.48 / nLow).toFixed(2))) : null;
+  const targetEv = Math.max(0.5, Math.min(0.99, targetRtpBps / 10000));
+  const eqMult = Math.max(0, Number((equalMultiplierBps / 10000).toFixed(2)));
+  const numerator = Math.max(0.5, 13 * targetEv - eqMult);
+  const highMultiplier = nHigh > 0 ? Math.max(1.02, Number((numerator / nHigh).toFixed(2))) : null;
+  const lowMultiplier = nLow > 0 ? Math.max(1.02, Number((numerator / nLow).toFixed(2))) : null;
 
   return {
     highMultiplier,
     lowMultiplier,
-    equalMultiplier: 1.0,
+    equalMultiplier: eqMult,
     highChancePct: Number(((nHigh / 13) * 100).toFixed(1)),
     lowChancePct: Number(((nLow / 13) * 100).toFixed(1)),
     equalChancePct: Number(((1 / 13) * 100).toFixed(1)),
@@ -90,7 +133,7 @@ interface SessionRow {
   settledAt: string | null;
 }
 
-function serializeSession(row: SessionRow, balanceAfter?: number) {
+function serializeSession(row: SessionRow, cfg: HiLoConfig, balanceAfter?: number) {
   const currentCard: HiLoCard = {
     rank: row.currentRank,
     label: rankToLabel(row.currentRank),
@@ -103,10 +146,10 @@ function serializeSession(row: SessionRow, balanceAfter?: number) {
     betAmount: row.betAmount,
     status: row.status,
     currentCard,
-    odds: getHiLoOdds(row.currentRank),
+    odds: getHiLoOdds(row.currentRank, cfg.targetRtpBps, cfg.equalMultiplierBps),
     stepIndex: row.stepIndex,
     skipsUsed: row.skipsUsed,
-    skipsRemaining: Math.max(0, MAX_SKIPS - row.skipsUsed),
+    skipsRemaining: Math.max(0, cfg.maxSkips - row.skipsUsed),
     multiplier: Number((row.multiplierBps / 10000).toFixed(2)),
     payoutPreview,
     payoutAmount: row.payoutAmount,
@@ -124,9 +167,23 @@ export async function startSession(
   betAmount: number,
   idempotencyKey?: string,
 ) {
+  const cfg = await getHiLoConfig();
+  if (!cfg.enabled) {
+    throw new ApiError(403, "GAME_PAUSED", "Hi-Lo is temporarily paused by administrator");
+  }
+  if (mode === "demo" && !cfg.allowDemo) {
+    throw new ApiError(403, "MODE_DISABLED", "Hi-Lo Demo play is disabled");
+  }
+  if (mode === "real" && !cfg.allowReal) {
+    throw new ApiError(403, "MODE_DISABLED", "Hi-Lo Real ETB play is temporarily disabled");
+  }
   assertSantim(betAmount, "betAmount");
-  if (betAmount < 1000 || betAmount > 100000) {
-    throw new ApiError(400, "INVALID_BET", "Bet must be between 10.00 ETB and 1,000.00 ETB");
+  if (betAmount < cfg.minBetSantim || betAmount > cfg.maxBetSantim) {
+    throw new ApiError(
+      400,
+      "INVALID_BET",
+      `Bet must be between ${(cfg.minBetSantim / 100).toFixed(2)} ETB and ${(cfg.maxBetSantim / 100).toFixed(2)} ETB`,
+    );
   }
   if (mode === "real" && !userId) {
     throw new ApiError(401, "AUTH_REQUIRED", "Sign in to play Hi-Lo with real ETB");
@@ -200,13 +257,14 @@ export async function startSession(
       );
 
     const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow;
-    return serializeSession(row, balanceAfter);
+    return serializeSession(row, cfg, balanceAfter);
   });
 
   return result;
 }
 
 export async function playStep(sessionId: string, userId: string | null, choice: HiLoChoice) {
+  const cfg = await getHiLoConfig();
   return tx((conn) => {
     const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow | undefined;
     if (!row) throw new ApiError(404, "SESSION_NOT_FOUND", "Hi-Lo session not found");
@@ -220,8 +278,8 @@ export async function playStep(sessionId: string, userId: string | null, choice:
     const history = JSON.parse(row.history) as Array<Record<string, unknown>>;
 
     if (choice === "skip") {
-      if (row.skipsUsed >= MAX_SKIPS) {
-        throw new ApiError(400, "SKIP_LIMIT", `Maximum ${MAX_SKIPS} skips allowed per round`);
+      if (row.skipsUsed >= cfg.maxSkips) {
+        throw new ApiError(400, "SKIP_LIMIT", `Maximum ${cfg.maxSkips} skips allowed per round`);
       }
       const nextSkip = row.skipsUsed + 1;
       const nextCard = deterministicCard(row.serverSeed, `${row.id}:step:${row.stepIndex}:skip:${nextSkip}`, false);
@@ -230,10 +288,10 @@ export async function playStep(sessionId: string, userId: string | null, choice:
         .prepare("UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, skipsUsed = ?, history = ? WHERE id = ?")
         .run(nextCard.rank, nextCard.suit, nextSkip, JSON.stringify(history), row.id);
       const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
-      return { ...serializeSession(updated), stepOutcome: "skip" as const, drawnCard: nextCard };
+      return { ...serializeSession(updated, cfg), stepOutcome: "skip" as const, drawnCard: nextCard };
     }
 
-    const odds = getHiLoOdds(row.currentRank);
+    const odds = getHiLoOdds(row.currentRank, cfg.targetRtpBps, cfg.equalMultiplierBps);
     if (choice === "high" && odds.highMultiplier === null) {
       throw new ApiError(400, "INVALID_CHOICE", "Cannot choose Higher on Ace — choose Lower or Skip");
     }
@@ -248,14 +306,19 @@ export async function playStep(sessionId: string, userId: string | null, choice:
       (choice === "low" && nextCard.rank < row.currentRank);
 
     if (isEqual) {
-      // Equal is a 1x win (multiplies current streak by 1.00x and keeps round active!)
       const nextStep = row.stepIndex + 1;
-      history.push({ type: "equal", choice, multiplier: 1.0, card: nextCard });
+      const nextMultiplierBps = Math.round((row.multiplierBps * cfg.equalMultiplierBps) / 10000);
+      history.push({ type: "equal", choice, multiplier: odds.equalMultiplier, card: nextCard });
       conn
-        .prepare("UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, stepIndex = ?, history = ? WHERE id = ?")
-        .run(nextCard.rank, nextCard.suit, nextStep, JSON.stringify(history), row.id);
+        .prepare("UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, stepIndex = ?, multiplierBps = ?, history = ? WHERE id = ?")
+        .run(nextCard.rank, nextCard.suit, nextStep, nextMultiplierBps, JSON.stringify(history), row.id);
       const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
-      return { ...serializeSession(updated), stepOutcome: "equal" as const, stepMultiplier: 1.0, drawnCard: nextCard };
+      return {
+        ...serializeSession(updated, cfg),
+        stepOutcome: "equal" as const,
+        stepMultiplier: odds.equalMultiplier,
+        drawnCard: nextCard,
+      };
     }
 
     if (isWin) {
@@ -269,7 +332,7 @@ export async function playStep(sessionId: string, userId: string | null, choice:
         )
         .run(nextCard.rank, nextCard.suit, nextStep, nextMultiplierBps, JSON.stringify(history), row.id);
       const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
-      return { ...serializeSession(updated), stepOutcome: "win" as const, stepMultiplier: stepMult, drawnCard: nextCard };
+      return { ...serializeSession(updated, cfg), stepOutcome: "win" as const, stepMultiplier: stepMult, drawnCard: nextCard };
     }
 
     // Loss
@@ -280,11 +343,12 @@ export async function playStep(sessionId: string, userId: string | null, choice:
       )
       .run(nextCard.rank, nextCard.suit, row.stepIndex + 1, JSON.stringify(history), nowIso(), row.id);
     const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
-    return { ...serializeSession(updated), stepOutcome: "loss" as const, stepMultiplier: 0, drawnCard: nextCard };
+    return { ...serializeSession(updated, cfg), stepOutcome: "loss" as const, stepMultiplier: 0, drawnCard: nextCard };
   });
 }
 
 export async function cashoutSession(sessionId: string, userId: string | null) {
+  const cfg = await getHiLoConfig();
   return tx((conn) => {
     const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow | undefined;
     if (!row) throw new ApiError(404, "SESSION_NOT_FOUND", "Hi-Lo session not found");
@@ -328,7 +392,7 @@ export async function cashoutSession(sessionId: string, userId: string | null) {
       .run(payout, nowIso(), row.id);
 
     const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
-    return serializeSession(updated, balanceAfter);
+    return serializeSession(updated, cfg, balanceAfter);
   });
 }
 
@@ -340,6 +404,7 @@ function getWalletSync(conn: ReturnType<typeof db>, userId: string) {
 }
 
 export async function getActiveSession(userId: string, mode?: HiLoMode) {
+  const cfg = await getHiLoConfig();
   const row = mode
     ? (db()
         .prepare("SELECT * FROM HiLoSession WHERE userId = ? AND mode = ? AND status = 'active' ORDER BY createdAt DESC LIMIT 1")
@@ -350,14 +415,15 @@ export async function getActiveSession(userId: string, mode?: HiLoMode) {
   if (!row) return null;
   if (row.mode === "real") {
     const w = await getWallet(userId);
-    return serializeSession(row, w.balance - w.lockedBalance);
+    return serializeSession(row, cfg, w.balance - w.lockedBalance);
   }
-  return serializeSession(row, ensureDemoBalance(userId));
+  return serializeSession(row, cfg, ensureDemoBalance(userId));
 }
 
 export async function getRecentHistory(userId: string, limit = 15) {
+  const cfg = await getHiLoConfig();
   const rows = db()
     .prepare("SELECT * FROM HiLoSession WHERE userId = ? AND status != 'active' ORDER BY settledAt DESC LIMIT ?")
     .all(userId, limit) as unknown as SessionRow[];
-  return rows.map((r) => serializeSession(r));
+  return rows.map((r) => serializeSession(r, cfg));
 }

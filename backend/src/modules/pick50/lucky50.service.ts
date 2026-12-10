@@ -2,9 +2,25 @@ import { db, newId, nowIso, tx } from "../../db";
 import { ApiError } from "../../utils/http";
 import { hmacSha256, randomToken, sha256Hex } from "../../utils/crypto";
 import { HOUSE_REVENUE, postTransaction, roundPoolCode, userAccountCode } from "../wallet/ledger.service";
+import { DEFAULT_SETTINGS } from "../settings/settings.service";
 
 export const LUCKY50_TOTAL_SLOTS = 50;
 export const LUCKY50_DRAW_DELAY_MS = 4500;
+
+export function getLucky50Config() {
+  const readKey = <T>(key: string): T => {
+    const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
+  };
+  return {
+    enabled: Boolean(readKey<boolean>("lucky50.enabled") ?? true),
+    drawDelayMs: Number(readKey<number>("lucky50.draw_delay_ms") ?? LUCKY50_DRAW_DELAY_MS),
+    rulesText:
+      readKey<string>("lucky50.rules_text") ||
+      "Pick 1 to 50 cards. Draw starts at 50/50 sold: 1st gets 60%, 2nd gets 20%, House retains 20%.",
+    rngAlgorithm: "Node.js CSPRNG + HMAC-SHA256 Fisher-Yates Commit-Reveal",
+  };
+}
 
 export interface Lucky50TemplateRow {
   id: string;
@@ -170,7 +186,8 @@ export function getRoomsOverview(userId: string | null) {
         .all(userId) as Array<Record<string, unknown>>)
     : [];
 
-  return { rooms, myHistory };
+  const config = getLucky50Config();
+  return { rooms, myHistory, config };
 }
 
 export async function buyCards(
@@ -179,6 +196,10 @@ export async function buyCards(
   rawCardNumbers: number[],
   idempotencyKey: string,
 ) {
+  const cfg = getLucky50Config();
+  if (!cfg.enabled) {
+    throw new ApiError(403, "GAME_PAUSED", "Lucky 50 is temporarily paused by administrator");
+  }
   const uniqueCards = Array.from(new Set(rawCardNumbers.map((n) => Math.trunc(n))));
   if (uniqueCards.length === 0 || uniqueCards.length > LUCKY50_TOTAL_SLOTS) {
     throw new ApiError(400, "INVALID_CARDS", "Select between 1 and 50 numbers");
@@ -200,6 +221,7 @@ export async function buyCards(
       | Lucky50TemplateRow
       | undefined;
     if (!tpl) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Room template missing");
+    if (!tpl.isActive) throw new ApiError(403, "ROOM_PAUSED", "This Lucky 50 room is paused by administrator");
 
     const existingMine = conn
       .prepare("SELECT COUNT(*) AS cnt FROM Lucky50Ticket WHERE roundId = ? AND userId = ?")
@@ -365,6 +387,7 @@ export function settleRound(roundId: string) {
 
 export function tickLucky50(emitLucky50: (templateId: string, event: string, payload: unknown) => void) {
   ensureLucky50Rounds();
+  const cfg = getLucky50Config();
   const drawing = db()
     .prepare("SELECT * FROM Lucky50Round WHERE status = 'drawing'")
     .all() as unknown as Lucky50RoundRow[];
@@ -372,7 +395,7 @@ export function tickLucky50(emitLucky50: (templateId: string, event: string, pay
   const now = Date.now();
   for (const r of drawing) {
     const startedMs = r.drawStartedAt ? new Date(r.drawStartedAt).getTime() : now;
-    if (now - startedMs >= LUCKY50_DRAW_DELAY_MS) {
+    if (now - startedMs >= cfg.drawDelayMs) {
       const settled = settleRound(r.id);
       if (settled) {
         emitLucky50(r.templateId, "lucky50:settled", settled);

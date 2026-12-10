@@ -543,8 +543,12 @@ export function createApiRouter(
     res.json({ items, theoreticalSlotRtp: slotSvc.computeTheoreticalRtp() });
   }));
 
+  router.get("/games/slot/config", asyncHandler(async (_req, res) => {
+    res.json(slotSvc.getSlotConfig());
+  }));
+
   router.post("/games/demo-slot/spin", asyncHandler(async (req, res) => {
-    const body = z.object({ betAmount: z.number().int().min(100).max(50000) }).parse(req.body);
+    const body = z.object({ betAmount: z.number().int().positive().max(10_000_000) }).parse(req.body);
     let userId: string | null = null;
     const authHeader = req.headers.authorization;
     const altHeader = req.headers["x-access-token"] as string | undefined;
@@ -562,6 +566,10 @@ export function createApiRouter(
   }));
 
   // ---------- High or Low (Hi-Lo) ----------
+  router.get("/games/hilo/config", asyncHandler(async (_req, res) => {
+    res.json(await hiloSvc.getHiLoConfig());
+  }));
+
   router.get("/games/hilo/active", asyncHandler(async (req, res) => {
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
     if (!userId) return res.json({ session: null });
@@ -578,7 +586,7 @@ export function createApiRouter(
   router.post("/games/hilo/start", asyncHandler(async (req, res) => {
     const body = z.object({
       mode: z.enum(["demo", "real"]).default("demo"),
-      betAmount: z.number().int().min(1000).max(100000),
+      betAmount: z.number().int().positive().max(10_000_000),
     }).parse(req.body);
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
     const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
