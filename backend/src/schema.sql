@@ -401,3 +401,65 @@ CREATE TABLE IF NOT EXISTS RolePermission (
   permissionId TEXT NOT NULL REFERENCES Permission(id) ON DELETE CASCADE,
   UNIQUE (roleId, permissionId)
 );
+
+CREATE TABLE IF NOT EXISTS HiLoSession (
+  id TEXT PRIMARY KEY,
+  userId TEXT REFERENCES User(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('demo', 'real')),
+  betAmount INTEGER NOT NULL CHECK (betAmount > 0),
+  currentRank INTEGER NOT NULL,
+  currentSuit TEXT NOT NULL,
+  stepIndex INTEGER NOT NULL DEFAULT 0,
+  skipsUsed INTEGER NOT NULL DEFAULT 0,
+  multiplierBps INTEGER NOT NULL DEFAULT 10000,
+  serverSeedHash TEXT NOT NULL,
+  serverSeed TEXT NOT NULL,
+  history TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cashed_out', 'lost')),
+  payoutAmount INTEGER NOT NULL DEFAULT 0,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  settledAt TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_hilo_user_status ON HiLoSession(userId, status);
+
+CREATE TABLE IF NOT EXISTS Lucky50RoomTemplate (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  ticketPrice INTEGER NOT NULL CHECK (ticketPrice > 0),
+  firstBps INTEGER NOT NULL DEFAULT 6000,
+  secondBps INTEGER NOT NULL DEFAULT 2000,
+  houseBps INTEGER NOT NULL DEFAULT 2000,
+  maxCardsPerPlayer INTEGER NOT NULL DEFAULT 50,
+  isActive INTEGER NOT NULL DEFAULT 1,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS Lucky50Round (
+  id TEXT PRIMARY KEY,
+  templateId TEXT NOT NULL REFERENCES Lucky50RoomTemplate(id),
+  status TEXT NOT NULL DEFAULT 'lobby' CHECK (status IN ('lobby', 'drawing', 'settled')),
+  serverSeedHash TEXT NOT NULL,
+  serverSeed TEXT,
+  firstNumber INTEGER,
+  secondNumber INTEGER,
+  pool INTEGER NOT NULL DEFAULT 0,
+  soldCount INTEGER NOT NULL DEFAULT 0,
+  drawStartedAt TEXT,
+  settledAt TEXT,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lucky50_round_tpl_status ON Lucky50Round(templateId, status);
+
+CREATE TABLE IF NOT EXISTS Lucky50Ticket (
+  id TEXT PRIMARY KEY,
+  roundId TEXT NOT NULL REFERENCES Lucky50Round(id) ON DELETE CASCADE,
+  userId TEXT NOT NULL REFERENCES User(id),
+  cardNumber INTEGER NOT NULL CHECK (cardNumber >= 1 AND cardNumber <= 50),
+  rank INTEGER NOT NULL DEFAULT 0,
+  prize INTEGER NOT NULL DEFAULT 0,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (roundId, cardNumber)
+);
+CREATE INDEX IF NOT EXISTS idx_lucky50_ticket_user ON Lucky50Ticket(userId, roundId);

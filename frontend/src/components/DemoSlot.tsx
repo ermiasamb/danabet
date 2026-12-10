@@ -467,7 +467,7 @@ export function DemoSlot({
               </div>
 
               {/* 3 BORDERLESS VELVET REEL COLUMNS */}
-              <div className="grid grid-cols-3 divide-x divide-amber-500/35 h-[228px] sm:h-[288px]">
+              <div className="grid grid-cols-3 divide-x divide-amber-500/35 h-[246px] sm:h-[312px]">
                 {([0, 1, 2] as const).map((col) => {
                   const isColSpinning = reelSpinning[col];
                   const isAnticipating = col === 2 && anticipationCol2;
@@ -486,8 +486,8 @@ export function DemoSlot({
                       {isColSpinning ? (
                         <div className={`${scrollClass} flex flex-col items-center will-change-transform blur-[0.8px]`}>
                           {[...REEL_STRIP_DEMO, ...REEL_STRIP_DEMO].map((sym, idx) => (
-                            <div key={idx} className="w-full h-[76px] sm:h-[96px] shrink-0 p-1.5 sm:p-2 flex items-center justify-center">
-                              <SlotSymbolArtwork symbol={sym} className="w-full h-full drop-shadow-[0_6px_12px_rgba(0,0,0,0.8)]" />
+                            <div key={idx} className="w-full h-[82px] sm:h-[104px] shrink-0 p-0.5 sm:p-1 flex items-center justify-center">
+                              <SlotSymbolArtwork symbol={sym} className="w-full h-full" />
                             </div>
                           ))}
                         </div>
@@ -505,24 +505,21 @@ export function DemoSlot({
                             return (
                               <div
                                 key={row}
-                                className={`relative h-[76px] sm:h-[96px] p-1.5 sm:p-2 flex items-center justify-center transition-all ${
+                                className={`relative h-[82px] sm:h-[104px] p-0.5 sm:p-1 flex items-center justify-center transition-all ${
                                   isWinnerCell
                                     ? "z-20"
                                     : isWin
                                       ? "opacity-45"
                                       : isCenter
                                         ? "opacity-100"
-                                        : "opacity-80"
+                                        : "opacity-85"
                                 }`}
                               >
                                 {isWinnerCell && (
-                                  <div className="pointer-events-none absolute inset-1 rounded-md bg-amber-400/20 ring-2 ring-amber-300 shadow-[0_0_22px_rgba(251,191,36,0.75)] animate-pulse" />
+                                  <div className="pointer-events-none absolute inset-1 rounded-full bg-amber-400/30 blur-md animate-pulse" />
                                 )}
                                 <div className={`w-full h-full ${isWinnerCell ? "animate-symbol-win" : ""}`}>
-                                  <SlotSymbolArtwork
-                                    symbol={sym}
-                                    className="w-full h-full drop-shadow-[0_6px_14px_rgba(0,0,0,0.85)]"
-                                  />
+                                  <SlotSymbolArtwork symbol={sym} className="w-full h-full" />
                                 </div>
                               </div>
                             );

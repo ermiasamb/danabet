@@ -7,6 +7,8 @@ import * as ledgerSvc from "../src/modules/wallet/ledger.service";
 import * as paymentsSvc from "../src/modules/payments/payments.service";
 import * as bingoSvc from "../src/modules/bingo/bingo.service";
 import * as slotSvc from "../src/modules/games/slot.service";
+import * as hiloSvc from "../src/modules/games/hilo.service";
+import * as lucky50Svc from "../src/modules/pick50/lucky50.service";
 
 describe("Danabet Core Platform Tests", () => {
   beforeEach(async () => {
@@ -278,5 +280,85 @@ describe("Danabet Core Platform Tests", () => {
     expect(JSON.parse(bought[0].numbers)).toEqual(preview47);
 
     await expect(bingoSvc.buyCards(lobby.id, p2.user.id, 1, "cartela-buy-dup", [47])).rejects.toThrow(/already taken/);
+  });
+
+  it("supports Hi-Lo in demo & real ETB modes with 1x equal preservation and zero-sum settlement", async () => {
+    const p = await authSvc.registerPlayer({ phone: "0955000001", password: "Password1", ageConfirmed: true });
+    const demoSess = await hiloSvc.startSession(p.user.id, "demo", 2000);
+    expect(demoSess.mode).toBe("demo");
+    expect(demoSess.balanceAfter).toBe(98000);
+    expect(demoSess.odds.equalMultiplier).toBe(1.0);
+
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: `fund-hilo-${p.user.id}`,
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 10000 },
+        { accountCode: ledgerSvc.userAccountCode(p.user.id), direction: "CREDIT", amount: 10000 },
+      ],
+    });
+
+    const realSess = await hiloSvc.startSession(p.user.id, "real", 5000);
+    expect(realSess.balanceAfter).toBe(5000);
+    const choice = realSess.currentCard.rank >= 8 ? "low" : "high";
+    const step = await hiloSvc.playStep(realSess.id, p.user.id, choice);
+    expect(["win", "equal", "loss"]).toContain(step.stepOutcome);
+
+    if (step.status === "active") {
+      const cashed = await hiloSvc.cashoutSession(realSess.id, p.user.id);
+      expect(cashed.status).toBe("cashed_out");
+      expect(cashed.payoutAmount).toBeGreaterThanOrEqual(5000);
+    }
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
+  });
+
+  it("seeds 7 Lucky 50 rooms (10..1000 ETB), triggers draw only at 50/50 sold, and settles 60/20/20", async () => {
+    const p1 = await authSvc.registerPlayer({ phone: "0966000001", password: "Password1", ageConfirmed: true });
+    const p2 = await authSvc.registerPlayer({ phone: "0966000002", password: "Password1", ageConfirmed: true });
+
+    for (const u of [p1.user.id, p2.user.id]) {
+      await ledgerSvc.postTransaction({
+        type: "deposit",
+        idempotencyKey: `fund-l50-${u}`,
+        entries: [
+          { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 500000 },
+          { accountCode: ledgerSvc.userAccountCode(u), direction: "CREDIT", amount: 500000 },
+        ],
+      });
+    }
+
+    const overview = lucky50Svc.getRoomsOverview(p1.user.id);
+    expect(overview.rooms.map((r) => r.template.ticketPrice)).toEqual([
+      1000, 2000, 5000, 10000, 20000, 50000, 100000,
+    ]);
+
+    const room100 = overview.rooms.find((r) => r.template.ticketPrice === 10000)!;
+    const buy1 = await lucky50Svc.buyCards(
+      room100.round.id,
+      p1.user.id,
+      Array.from({ length: 25 }, (_, i) => i + 1),
+      "l50-buy-1",
+    );
+    expect(buy1.soldCount).toBe(25);
+    expect(buy1.status).toBe("lobby");
+
+    expect(() => lucky50Svc.settleRound(room100.round.id)).toThrow(/50 numbers/);
+
+    const buy2 = await lucky50Svc.buyCards(
+      room100.round.id,
+      p2.user.id,
+      Array.from({ length: 25 }, (_, i) => i + 26),
+      "l50-buy-2",
+    );
+    expect(buy2.soldCount).toBe(50);
+    expect(buy2.status).toBe("drawing");
+
+    const settled = lucky50Svc.settleRound(room100.round.id)!;
+    expect(settled.pool).toBe(500000);
+    expect(settled.firstPrize).toBe(300000);
+    expect(settled.secondPrize).toBe(100000);
+    expect(settled.houseCut).toBe(100000);
+    expect(settled.firstNumber).not.toBe(settled.secondNumber);
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
   });
 });

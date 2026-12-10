@@ -71,7 +71,7 @@ export function createAdminRouter() {
               .prepare(
                 `SELECT COALESCE(SUM(le.amount), 0) AS total
                  FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
-                 WHERE lt.type = 'ticket' AND le.direction = 'DEBIT' AND lt.createdAt >= ?`,
+                 WHERE lt.type IN ('ticket', 'LUCKY50_BET') AND le.direction = 'DEBIT' AND lt.createdAt >= ?`,
               )
               .get(cutoffIso) as { total: number }
           ).total;
@@ -84,9 +84,12 @@ export function createAdminRouter() {
               .prepare(
                 `SELECT COALESCE(SUM(le.amount), 0) AS total
                  FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
-                 WHERE lt.type = 'prize' AND le.direction = 'CREDIT' AND lt.createdAt >= ?`,
+                 WHERE ((lt.type = 'prize' AND le.direction = 'CREDIT')
+                     OR (lt.type = 'LUCKY50_SETTLE' AND le.direction = 'CREDIT'))
+                   AND lt.createdAt >= ?
+                   AND le.accountId NOT IN (SELECT id FROM LedgerAccount WHERE code = ?)`,
               )
-              .get(cutoffIso) as { total: number }
+              .get(cutoffIso, ledgerSvc.HOUSE_REVENUE) as { total: number }
           ).total;
 
     const casinoAgg =
@@ -101,8 +104,20 @@ export function createAdminRouter() {
               .get(cutoffIso) as { cnt: number; totalBet: number; totalWin: number }
           );
 
+    const hiloAgg =
+      product === "bingo"
+        ? { totalBet: 0, totalWin: 0 }
+        : (
+            db()
+              .prepare(
+                `SELECT COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(payoutAmount), 0) AS totalWin
+                 FROM HiLoSession WHERE mode = 'real' AND createdAt >= ?`,
+              )
+              .get(cutoffIso) as { totalBet: number; totalWin: number }
+          );
+
     const bingoGgr = bingoSales - bingoPrizes;
-    const casinoGgr = casinoAgg.totalBet - casinoAgg.totalWin;
+    const casinoGgr = (casinoAgg.totalBet - casinoAgg.totalWin) + (hiloAgg.totalBet - hiloAgg.totalWin);
     const totalGgr = bingoGgr + casinoGgr;
 
     const zeroSum = await ledgerSvc.verifyZeroSum();

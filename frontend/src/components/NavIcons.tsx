@@ -223,3 +223,34 @@ export function AbyssiniaIcon({ className = "w-4 h-4" }: { className?: string })
     </svg>
   );
 }
+
+export function HiLoNavIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <rect x="4" y="6" width="16" height="22" rx="3" fill="#FFFBEB" stroke="#F5B82E" strokeWidth="1.8" />
+      <rect x="15" y="9" width="16" height="22" rx="3" fill="#1E293B" stroke="#F5B82E" strokeWidth="1.8" />
+      <polygon points="23,14 27.5,20 18.5,20" fill="#22C55E" />
+      <polygon points="23,27 27.5,21 18.5,21" fill="#EF4444" />
+      <text x="11" y="18" textAnchor="middle" fontSize="9" fontWeight="900" fill="#DC2626">A</text>
+    </svg>
+  );
+}
+
+export function Lucky50NavIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <defs>
+        <radialGradient id="l50Ball" cx="35%" cy="30%" r="70%">
+          <stop offset="0%" stopColor="#FEF08A" />
+          <stop offset="60%" stopColor="#F5B82E" />
+          <stop offset="100%" stopColor="#92400E" />
+        </radialGradient>
+      </defs>
+      <circle cx="18" cy="18" r="15" fill="url(#l50Ball)" stroke="#FFFBEB" strokeWidth="1.5" />
+      <circle cx="18" cy="18" r="9.5" fill="#18181B" />
+      <text x="18" y="21.5" textAnchor="middle" fontSize="10.5" fontWeight="900" fill="#FDE047" fontFamily="sans-serif">
+        50
+      </text>
+    </svg>
+  );
+}

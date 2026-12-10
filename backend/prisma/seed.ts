@@ -5,7 +5,30 @@ dotenv.config();
 import { db, initDb, newId } from "../src/db";
 import { seedDefaultSettings } from "../src/modules/settings/settings.service";
 import { createRound } from "../src/modules/bingo/bingo.service";
+import { ensureLucky50Rounds } from "../src/modules/pick50/lucky50.service";
 import { ensureUserWallet, postTransaction, COMPANY_BANK, userAccountCode } from "../src/modules/wallet/ledger.service";
+
+export function ensureLucky50Seeded() {
+  const luckyTiers = [
+    { name: "10 ETB Lucky 50", ticketPrice: 1000 },
+    { name: "20 ETB Lucky 50", ticketPrice: 2000 },
+    { name: "50 ETB Lucky 50", ticketPrice: 5000 },
+    { name: "100 ETB Lucky 50", ticketPrice: 10000 },
+    { name: "200 ETB Lucky 50", ticketPrice: 20000 },
+    { name: "500 ETB Lucky 50", ticketPrice: 50000 },
+    { name: "1000 ETB Lucky 50", ticketPrice: 100000 },
+  ];
+  for (const t of luckyTiers) {
+    db()
+      .prepare(
+        `INSERT OR IGNORE INTO Lucky50RoomTemplate
+         (id, name, ticketPrice, firstBps, secondBps, houseBps, maxCardsPerPlayer, isActive)
+         VALUES (?, ?, ?, 6000, 2000, 2000, 50, 1)`,
+      )
+      .run(newId(), t.name, t.ticketPrice);
+  }
+  ensureLucky50Rounds();
+}
 
 export async function ensureSeeded() {
   initDb();
@@ -103,6 +126,8 @@ export async function ensureSeeded() {
       .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'support@danabet.et', ?, 'support', 'active')")
       .run(newId(), supPass);
   }
+
+  ensureLucky50Seeded();
 
   const existingAdmin = db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();
   if (existingAdmin) return;

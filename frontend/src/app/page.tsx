@@ -1,18 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift } from "lucide-react";
+import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift, ArrowUpDown, Dices } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
 import { BingoHall } from "@/components/BingoHall";
 import { DemoSlot } from "@/components/DemoSlot";
+import { HiLoGame } from "@/components/HiLoGame";
+import { Lucky50Hall } from "@/components/Lucky50Hall";
 import { WalletPanel } from "@/components/WalletPanel";
 import {
   WingedGoldCrest,
   BingoBallNavIcon,
   Slot777NavIcon,
-  GoldSpadeNavIcon,
-  CloverNavIcon,
+  HiLoNavIcon,
+  Lucky50NavIcon,
   GiftPromoNavIcon,
   WalletPlusDepositIcon,
   TelebirrIcon,
@@ -24,7 +26,7 @@ import {
   FlagET,
 } from "@/components/NavIcons";
 
-type Tab = "bingo" | "slot" | "wallet" | "account";
+type Tab = "bingo" | "slot" | "hilo" | "lucky50" | "wallet" | "account";
 
 interface UserProfile {
   id: string;
@@ -185,8 +187,9 @@ export default function DanabetHome() {
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "bingo", label: t(locale, "navBingo"), icon: <Sparkles className="w-4 h-4" /> },
     { id: "slot", label: t(locale, "navSlot"), icon: <Gamepad2 className="w-4 h-4" /> },
+    { id: "hilo", label: "Hi-Lo", icon: <ArrowUpDown className="w-4 h-4" /> },
+    { id: "lucky50", label: "Lucky 50", icon: <Dices className="w-4 h-4" /> },
     { id: "wallet", label: t(locale, "navWallet"), icon: <Wallet className="w-4 h-4" /> },
-    { id: "account", label: t(locale, "navAccount"), icon: <UserIcon className="w-4 h-4" /> },
   ];
 
   const renderAuthCard = () => (
@@ -314,25 +317,27 @@ export default function DanabetHome() {
               <button
                 onClick={() => {
                   setMoreOpen(false);
-                  setTab("slot");
+                  setTab("hilo");
                 }}
-                className="px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-amber-300 transition whitespace-nowrap"
+                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                  tab === "hilo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
+                }`}
               >
-                <GoldSpadeNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>CASINO</span>
+                <HiLoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
+                <span>HI-LO</span>
               </button>
 
               <button
                 onClick={() => {
                   setMoreOpen(false);
-                  setTab("slot");
-                  showToast("Feeling Lucky! Spin for the 700x Weed Bonus!");
+                  setTab("lucky50");
                 }}
-                className="px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-emerald-300 transition whitespace-nowrap"
+                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                  tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-emerald-300"
+                }`}
               >
-                <CloverNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span className="hidden lg:inline">LUCK ME</span>
-                <span className="lg:hidden">LUCK</span>
+                <Lucky50NavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
+                <span>LUCKY 50</span>
               </button>
 
               <button
@@ -419,6 +424,26 @@ export default function DanabetHome() {
               >
                 <Slot777NavIcon className="w-6 h-5 shrink-0" />
                 <span className="sr-only">SLOTS</span>
+              </button>
+              <button
+                onClick={() => setTab("hilo")}
+                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                  tab === "hilo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
+                }`}
+                title="Hi-Lo"
+              >
+                <HiLoNavIcon className="w-5 h-5 shrink-0" />
+                <span className="sr-only">HI-LO</span>
+              </button>
+              <button
+                onClick={() => setTab("lucky50")}
+                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                  tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
+                }`}
+                title="Lucky 50"
+              >
+                <Lucky50NavIcon className="w-5 h-5 shrink-0" />
+                <span className="sr-only">LUCKY 50</span>
               </button>
               <button
                 onClick={() => setPromoOpen(true)}
@@ -555,6 +580,28 @@ export default function DanabetHome() {
             token={token}
             demoBalance={demoBalance}
             onDemoBalanceUpdate={setDemoBalance}
+            onToast={showToast}
+          />
+        )}
+        {tab === "hilo" && (
+          <HiLoGame
+            locale={locale}
+            token={token}
+            walletSpendable={wallet?.spendable ?? 0}
+            demoBalance={demoBalance}
+            onDemoBalanceUpdate={setDemoBalance}
+            onWalletRefresh={() => refreshProfile()}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onToast={showToast}
+          />
+        )}
+        {tab === "lucky50" && (
+          <Lucky50Hall
+            locale={locale}
+            token={token}
+            walletSpendable={wallet?.spendable ?? 0}
+            onWalletRefresh={() => refreshProfile()}
+            onRequireAuth={() => setAuthModalOpen(true)}
             onToast={showToast}
           />
         )}
@@ -878,6 +925,16 @@ export default function DanabetHome() {
                   </button>
                 </li>
                 <li>
+                  <button onClick={() => setTab("hilo")} className="hover:text-[#F5B82E] transition">
+                    High or Low (Equal = 1x Win)
+                  </button>
+                </li>
+                <li>
+                  <button onClick={() => setTab("lucky50")} className="hover:text-[#F5B82E] transition">
+                    Lucky 50 Rooms (60% / 20% / 20%)
+                  </button>
+                </li>
+                <li>
                   <button onClick={() => setPolicyModal("fairness")} className="hover:text-[#F5B82E] transition">
                     Provably Fair Seed Verification
                   </button>
@@ -955,7 +1012,7 @@ export default function DanabetHome() {
       </footer>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#07090F]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-4">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#07090F]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-5">
         {navItems.map((n) => (
           <button
             key={n.id}

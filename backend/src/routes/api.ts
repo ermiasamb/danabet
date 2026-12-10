@@ -10,10 +10,28 @@ import * as ledgerSvc from "../modules/wallet/ledger.service";
 import * as paymentsSvc from "../modules/payments/payments.service";
 import * as bingoSvc from "../modules/bingo/bingo.service";
 import * as slotSvc from "../modules/games/slot.service";
+import * as hiloSvc from "../modules/games/hilo.service";
+import * as lucky50Svc from "../modules/pick50/lucky50.service";
 import * as settingsSvc from "../modules/settings/settings.service";
 import { createAdminRouter } from "./admin";
 
-export function createApiRouter(emitBingo: (roomId: string, event: string, payload: unknown) => void) {
+function extractOptionalUserId(req: { headers: Record<string, unknown>; cookies?: Record<string, string> }): string | null {
+  const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+  const altHeader = typeof req.headers["x-access-token"] === "string" ? req.headers["x-access-token"] : undefined;
+  const cookieToken = req.cookies?.danabet_access;
+  const rawTok = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : altHeader || cookieToken;
+  if (!rawTok) return null;
+  try {
+    return verifyAccessToken(rawTok).sub;
+  } catch {
+    return null;
+  }
+}
+
+export function createApiRouter(
+  emitBingo: (roomId: string, event: string, payload: unknown) => void,
+  emitLucky50: (templateId: string, event: string, payload: unknown) => void = () => {},
+) {
   const router = Router();
 
   router.get("/health", asyncHandler(async (_req, res) => {
@@ -541,6 +559,77 @@ export function createApiRouter(emitBingo: (roomId: string, event: string, paylo
   router.post("/games/demo-slot/reset", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
     const balance = await slotSvc.refillDemoBalance(req.auth!.sub);
     res.json({ mode: "DEMO", balance });
+  }));
+
+  // ---------- High or Low (Hi-Lo) ----------
+  router.get("/games/hilo/active", asyncHandler(async (req, res) => {
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    if (!userId) return res.json({ session: null });
+    const mode = req.query.mode === "real" ? "real" : req.query.mode === "demo" ? "demo" : undefined;
+    const session = await hiloSvc.getActiveSession(userId, mode);
+    res.json({ session });
+  }));
+
+  router.get("/games/hilo/history", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const items = await hiloSvc.getRecentHistory(req.auth!.sub);
+    res.json({ items });
+  }));
+
+  router.post("/games/hilo/start", asyncHandler(async (req, res) => {
+    const body = z.object({
+      mode: z.enum(["demo", "real"]).default("demo"),
+      betAmount: z.number().int().min(1000).max(100000),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const session = await hiloSvc.startSession(userId, body.mode, body.betAmount, idemp);
+    res.status(201).json(session);
+  }));
+
+  router.post("/games/hilo/step", asyncHandler(async (req, res) => {
+    const body = z.object({
+      sessionId: z.string().min(1),
+      choice: z.enum(["high", "low", "skip"]),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await hiloSvc.playStep(body.sessionId, userId, body.choice));
+  }));
+
+  router.post("/games/hilo/cashout", asyncHandler(async (req, res) => {
+    const body = z.object({ sessionId: z.string().min(1) }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await hiloSvc.cashoutSession(body.sessionId, userId));
+  }));
+
+  // ---------- Lucky 50 (Pick 1-50 Full-Pool Rooms, 60% / 20% / 20%) ----------
+  router.get("/lucky50/rooms", asyncHandler(async (req, res) => {
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(lucky50Svc.getRoomsOverview(userId));
+  }));
+
+  router.post("/lucky50/rounds/:id/buy", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+    const body = z.object({
+      cardNumbers: z.array(z.number().int().min(1).max(50)).min(1).max(50),
+    }).parse(req.body);
+    const key = (req as typeof req & { idempotencyKey: string }).idempotencyKey;
+    const result = await lucky50Svc.buyCards(req.params.id, req.auth!.sub, body.cardNumbers, key);
+    emitLucky50(result.templateId, "lucky50:updated", {
+      roundId: result.roundId,
+      templateId: result.templateId,
+      soldCount: result.soldCount,
+      pool: result.pool,
+      status: result.status,
+      takenNumbers: result.takenNumbers,
+    });
+    if (result.status === "drawing") {
+      emitLucky50(result.templateId, "lucky50:drawing", {
+        roundId: result.roundId,
+        templateId: result.templateId,
+        pool: result.pool,
+      });
+    }
+    await saveIdempotencyResponse(req, result);
+    res.status(201).json(result);
   }));
 
   router.post("/games/:slug/session", asyncHandler(async (req, res) => {

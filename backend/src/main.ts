@@ -11,6 +11,7 @@ import { requestIdMiddleware } from "./middleware/auth";
 import { errorHandler, notFound } from "./utils/http";
 import { createApiRouter } from "./routes/api";
 import * as bingoSvc from "./modules/bingo/bingo.service";
+import * as lucky50Svc from "./modules/pick50/lucky50.service";
 import * as ledgerSvc from "./modules/wallet/ledger.service";
 import { ensureSeeded } from "../prisma/seed";
 
@@ -43,6 +44,15 @@ export function createApp() {
     socket.on("leave:round", (roundId: string) => {
       socket.leave(`round:${roundId}`);
     });
+  });
+
+  const emitLucky50 = (templateId: string, event: string, payload: unknown) => {
+    io.of("/lucky50").emit(event, payload);
+    io.of("/lucky50").emit("rooms:tick", { templateId, event });
+  };
+
+  io.of("/lucky50").on("connection", () => {
+    /* broadcast-driven rooms */
   });
 
   app.use(requestIdMiddleware);
@@ -79,14 +89,17 @@ export function createApp() {
   });
   app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false }));
 
-  app.use("/api/v1", createApiRouter(emitBingo));
+  app.use("/api/v1", createApiRouter(emitBingo, emitLucky50));
   app.use(notFound);
   app.use(errorHandler);
 
-  return { app, server, io, emitBingo };
+  return { app, server, io, emitBingo, emitLucky50 };
 }
 
-export function startScheduler(emitBingo: (roomId: string, event: string, payload: unknown) => void) {
+export function startScheduler(
+  emitBingo: (roomId: string, event: string, payload: unknown) => void,
+  emitLucky50: (templateId: string, event: string, payload: unknown) => void = () => {},
+) {
   let ticking = false;
   const lastDrawAt = new Map<string, number>();
 
@@ -142,6 +155,8 @@ export function startScheduler(emitBingo: (roomId: string, event: string, payloa
           await bingoSvc.drawNext(r.id, (ev, payload) => emitBingo(r.id, ev, payload));
         }
       }
+
+      lucky50Svc.tickLucky50(emitLucky50);
     } catch (err) {
       console.error("[scheduler]", err);
     } finally {
@@ -167,9 +182,9 @@ export function startScheduler(emitBingo: (roomId: string, event: string, payloa
 
 if (require.main === module) {
   (async () => {
-    const { server, emitBingo } = createApp();
+    const { server, emitBingo, emitLucky50 } = createApp();
     await ensureSeeded();
-    const stopScheduler = startScheduler(emitBingo);
+    const stopScheduler = startScheduler(emitBingo, emitLucky50);
     server.listen(config.PORT, "0.0.0.0", () => {
       console.log(`Danabet backend listening on http://0.0.0.0:${config.PORT} (env=${config.APP_ENV})`);
     });
