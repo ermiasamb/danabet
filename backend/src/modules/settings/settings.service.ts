@@ -1,4 +1,5 @@
 import { db, newId, nowIso } from "../../db";
+import { appCache } from "../../utils/cache";
 
 export const DEFAULT_SETTINGS: Record<string, unknown> = {
   "compliance.age_gate_18_plus": true,
@@ -36,15 +37,21 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
 };
 
 export async function getSetting<T = unknown>(key: string): Promise<T> {
+  const cached = appCache.get<T>(`settings:key:${key}`);
+  if (cached) return cached.value;
   const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
-  if (!row) return DEFAULT_SETTINGS[key] as T;
-  return JSON.parse(row.value) as T;
+  const val = row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
+  appCache.set(`settings:key:${key}`, val, 15_000);
+  return val;
 }
 
 export async function getAllSettings(): Promise<Record<string, unknown>> {
+  const cached = appCache.get<Record<string, unknown>>("settings:all");
+  if (cached) return cached.value;
   const rows = db().prepare("SELECT key, value FROM Setting").all() as { key: string; value: string }[];
   const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) out[r.key] = JSON.parse(r.value);
+  appCache.set("settings:all", out, 15_000);
   return out;
 }
 
@@ -59,6 +66,8 @@ export async function setSetting(key: string, value: unknown, actorId?: string) 
   db()
     .prepare("INSERT INTO SettingVersion (id, key, value, createdBy) VALUES (?, ?, ?, ?)")
     .run(newId(), key, serialized, actorId ?? null);
+  appCache.invalidatePrefix("settings:");
+  appCache.invalidatePrefix("public:");
   return { key, value };
 }
 

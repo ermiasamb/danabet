@@ -361,4 +361,30 @@ describe("Danabet Core Platform Tests", () => {
     expect(settled.firstNumber).not.toBe(settled.secondNumber);
     expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
   });
+
+  it("verifies tamper-evident AuditLog SHA-256 hash chain, append-only DB triggers, and cache invalidation", async () => {
+    const { audit, verifyAuditChain } = await import("../src/utils/audit");
+    const { setSetting, getSetting } = await import("../src/modules/settings/settings.service");
+    const { appCache } = await import("../src/utils/cache");
+
+    await audit({ actorType: "staff", actorId: "admin-1", action: "test.action.1", entityType: "setting", entityId: "k1", after: { v: 1 } });
+    await audit({ actorType: "staff", actorId: "admin-1", action: "test.action.2", entityType: "setting", entityId: "k2", after: { v: 2 } });
+
+    const chain = verifyAuditChain();
+    expect(chain.valid).toBe(true);
+    expect(chain.checked).toBeGreaterThanOrEqual(2);
+
+    // Append-only triggers block UPDATE/DELETE on AuditLog and SettingVersion
+    expect(() => db().exec("UPDATE AuditLog SET action = 'tampered'")).toThrow(/append-only/i);
+    expect(() => db().exec("DELETE FROM AuditLog")).toThrow(/append-only/i);
+
+    // Cache reads & invalidation on setting mutation
+    await setSetting("hilo.max_skips", 4, "admin-1");
+    expect(await getSetting<number>("hilo.max_skips")).toBe(4);
+    expect(appCache.stats().entries).toBeGreaterThanOrEqual(1);
+    await setSetting("hilo.max_skips", 3, "admin-1");
+    expect(await getSetting<number>("hilo.max_skips")).toBe(3);
+
+    expect(() => db().exec("UPDATE SettingVersion SET value = '999'")).toThrow(/append-only/i);
+  });
 });

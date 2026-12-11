@@ -39,10 +39,39 @@ export function initDb(customPath?: string): DatabaseSyncType {
       db.exec("ALTER TABLE BingoCard ADD COLUMN cardNumber INTEGER");
     }
   }
+  const hasAuditLog = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='AuditLog'").get();
+  if (hasAuditLog) {
+    const cols = db.prepare("PRAGMA table_info(AuditLog)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "prevHash")) {
+      db.exec("ALTER TABLE AuditLog ADD COLUMN prevHash TEXT");
+    }
+    if (!cols.some((c) => c.name === "entryHash")) {
+      db.exec("ALTER TABLE AuditLog ADD COLUMN entryHash TEXT");
+    }
+  }
   const sql = fs.readFileSync(schemaPath, "utf8");
   db.exec(sql);
+  if (dbPath !== ":memory:") {
+    try { db.exec("PRAGMA mmap_size = 268435456;"); } catch { /* ignore */ }
+  }
   _db = db;
   return db;
+}
+
+export function runDbMaintenance(): { purgedIdemp: number; purgedOtp: number } {
+  const conn = db();
+  const now = nowIso();
+  const idempRes = conn.prepare("DELETE FROM IdempotencyKey WHERE expiresAt < ?").run(now);
+  const otpRes = conn.prepare("DELETE FROM OtpCode WHERE expiresAt < ?").run(now);
+  try {
+    conn.exec("PRAGMA optimize;");
+  } catch {
+    /* ignore */
+  }
+  return {
+    purgedIdemp: Number(idempRes.changes ?? 0),
+    purgedOtp: Number(otpRes.changes ?? 0),
+  };
 }
 
 export function db(): DatabaseSyncType {

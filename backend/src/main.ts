@@ -2,12 +2,17 @@ import http from "node:http";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
+import compression from "compression";
 import cookieParser from "cookie-parser";
-import rateLimit from "express-rate-limit";
 import { Server as SocketIOServer } from "socket.io";
 import { config } from "./config";
-import { db, initDb } from "./db";
+import { db, initDb, runDbMaintenance } from "./db";
 import { requestIdMiddleware } from "./middleware/auth";
+import {
+  antiTamperHeadersMiddleware,
+  globalApiLimiter,
+  sanitizeInputMiddleware,
+} from "./middleware/security";
 import { errorHandler, notFound } from "./utils/http";
 import { createApiRouter } from "./routes/api";
 import * as bingoSvc from "./modules/bingo/bingo.service";
@@ -19,9 +24,18 @@ export function createApp() {
   initDb();
   const app = express();
   app.set("trust proxy", 1);
+  app.disable("x-powered-by");
 
   const server = http.createServer(app);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 30_000;
+
   const io = new SocketIOServer(server, {
+    pingTimeout: 20_000,
+    pingInterval: 25_000,
+    perMessageDeflate: true,
+    maxHttpBufferSize: 1e5,
     cors: {
       origin: (origin, cb) => {
         if (!origin) return cb(null, true);
@@ -56,6 +70,7 @@ export function createApp() {
   });
 
   app.use(requestIdMiddleware);
+  app.use(compression({ threshold: 1024 }));
   app.use(
     helmet({
       contentSecurityPolicy: false,
@@ -64,6 +79,7 @@ export function createApp() {
       crossOriginOpenerPolicy: false,
     }),
   );
+  app.use(antiTamperHeadersMiddleware);
   app.use(
     cors({
       origin: (origin, cb) => {
@@ -74,8 +90,9 @@ export function createApp() {
       credentials: true,
     }),
   );
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "512kb" }));
   app.use(cookieParser());
+  app.use(sanitizeInputMiddleware);
   app.use((req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     res.on("finish", () => {
@@ -87,7 +104,7 @@ export function createApp() {
     });
     next();
   });
-  app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 600, standardHeaders: true, legacyHeaders: false }));
+  app.use(globalApiLimiter);
 
   app.use("/api/v1", createApiRouter(emitBingo, emitLucky50));
   app.use(notFound);
@@ -169,6 +186,7 @@ export function startScheduler(
     try {
       const check = await ledgerSvc.verifyZeroSum();
       if (!check.balanced) console.error("[LEDGER ALERT] Zero-sum violation!", check);
+      runDbMaintenance();
     } catch (err) {
       console.error("[recon]", err);
     }
@@ -182,16 +200,21 @@ export function startScheduler(
 
 if (require.main === module) {
   (async () => {
-    const { server, emitBingo, emitLucky50 } = createApp();
+    const { server, io, emitBingo, emitLucky50 } = createApp();
     await ensureSeeded();
-    const stopScheduler = startScheduler(emitBingo, emitLucky50);
+    const shouldRunScheduler = config.APP_ROLE === "all" || config.APP_ROLE === "worker";
+    const stopScheduler = shouldRunScheduler ? startScheduler(emitBingo, emitLucky50) : () => {};
     server.listen(config.PORT, "0.0.0.0", () => {
-      console.log(`Danabet backend listening on http://0.0.0.0:${config.PORT} (env=${config.APP_ENV})`);
+      console.log(`Danabet backend listening on http://0.0.0.0:${config.PORT} (env=${config.APP_ENV}, role=${config.APP_ROLE}, pid=${process.pid})`);
     });
     const shutdown = async () => {
       stopScheduler();
-      server.close();
-      process.exit(0);
+      io.close();
+      server.close(() => {
+        try { db().close(); } catch { /* ignore */ }
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 5000).unref();
     };
     process.on("SIGTERM", shutdown);
     process.on("SIGINT", shutdown);

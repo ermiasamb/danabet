@@ -9,4 +9,7 @@ backend/.env
 frontend/.env.local
 admin_portal/.env.local
 uploads/
+backups/
+logs/
+.run/
 *.tsbuildinfo

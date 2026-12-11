@@ -1,10 +1,20 @@
 import { Router } from "express";
 import { z } from "zod";
+import { config } from "../config";
 import { db, newId, nowIso } from "../db";
 import { ApiError, asyncHandler } from "../utils/http";
 import { audit } from "../utils/audit";
+import { appCache } from "../utils/cache";
 import { requireAuth, requirePermission, requireRole, verifyAccessToken } from "../middleware/auth";
 import { requireIdempotencyKey, saveIdempotencyResponse } from "../middleware/idempotency";
+import {
+  assertNotBruteForceLocked,
+  authLimiter,
+  clearAuthFailures,
+  getClientIp,
+  recordAuthFailure,
+  walletMutationLimiter,
+} from "../middleware/security";
 import * as authSvc from "../modules/auth/auth.service";
 import * as ledgerSvc from "../modules/wallet/ledger.service";
 import * as paymentsSvc from "../modules/payments/payments.service";
@@ -14,6 +24,27 @@ import * as hiloSvc from "../modules/games/hilo.service";
 import * as lucky50Svc from "../modules/pick50/lucky50.service";
 import * as settingsSvc from "../modules/settings/settings.service";
 import { createAdminRouter } from "./admin";
+
+async function sendCachedJson<T>(
+  req: import("express").Request,
+  res: import("express").Response,
+  cacheKey: string,
+  ttlMs: number,
+  compute: () => Promise<T> | T,
+) {
+  let hit = appCache.get<T>(cacheKey);
+  if (!hit) {
+    const val = await compute();
+    const etag = appCache.set(cacheKey, val, ttlMs);
+    hit = { value: val, etag };
+  }
+  res.setHeader("ETag", hit.etag);
+  res.setHeader("Cache-Control", `public, max-age=${Math.max(1, Math.floor(ttlMs / 1000))}, stale-while-revalidate=15`);
+  if (req.headers["if-none-match"] === hit.etag) {
+    return res.status(304).end();
+  }
+  return res.json(hit.value);
+}
 
 function extractOptionalUserId(req: { headers: Record<string, unknown>; cookies?: Record<string, string> }): string | null {
   const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
@@ -36,33 +67,55 @@ export function createApiRouter(
 
   router.get("/health", asyncHandler(async (_req, res) => {
     db().prepare("SELECT 1 AS ok").get();
-    res.json({ ok: true, service: "danabet-api", time: new Date().toISOString() });
+    res.json({ ok: true, service: "danabet-api", role: config.APP_ROLE, time: new Date().toISOString() });
   }));
 
-  router.get("/config/public", asyncHandler(async (_req, res) => {
-    const all = await settingsSvc.getAllSettings();
-    res.json({
-      currency: "ETB",
-      locales: ["en", "am"],
-      compliance: {
-        ageGate18Plus: all["compliance.age_gate_18_plus"],
-        kycWithdrawalThresholdSantim: all["compliance.kyc_withdrawal_threshold_santim"],
-        dailyDepositLimitSantim: all["compliance.daily_deposit_limit_santim"],
-        dailyWithdrawalLimitSantim: all["compliance.daily_withdrawal_limit_santim"],
-        responsibleGamblingEnabled: all["compliance.responsible_gambling_enabled"],
+  router.get("/ready", asyncHandler(async (_req, res) => {
+    db().prepare("SELECT 1 AS ok").get();
+    const zeroSum = await ledgerSvc.verifyZeroSum();
+    const mem = process.memoryUsage();
+    res.status(zeroSum.balanced ? 200 : 503).json({
+      ready: zeroSum.balanced,
+      service: "danabet-api",
+      role: config.APP_ROLE,
+      pid: process.pid,
+      uptimeSec: Math.round(process.uptime()),
+      ledgerBalanced: zeroSum.balanced,
+      cache: appCache.stats(),
+      memoryMb: {
+        rss: Math.round(mem.rss / 1024 / 1024),
+        heapUsed: Math.round(mem.heapUsed / 1024 / 1024),
       },
-      payments: {
-        providers: ["telebirr", "cbe", "awash", "abyssinia", "dashen"],
-        minDepositSantim: all["payments.min_deposit_santim"],
-        maxDepositSantim: all["payments.max_deposit_santim"],
-        minWithdrawalSantim: all["payments.min_withdrawal_santim"],
-        maxWithdrawalSantim: all["payments.max_withdrawal_santim"],
-      },
+      time: new Date().toISOString(),
+    });
+  }));
+
+  router.get("/config/public", asyncHandler(async (req, res) => {
+    await sendCachedJson(req, res, "public:config", 15_000, async () => {
+      const all = await settingsSvc.getAllSettings();
+      return {
+        currency: "ETB",
+        locales: ["en", "am"],
+        compliance: {
+          ageGate18Plus: all["compliance.age_gate_18_plus"],
+          kycWithdrawalThresholdSantim: all["compliance.kyc_withdrawal_threshold_santim"],
+          dailyDepositLimitSantim: all["compliance.daily_deposit_limit_santim"],
+          dailyWithdrawalLimitSantim: all["compliance.daily_withdrawal_limit_santim"],
+          responsibleGamblingEnabled: all["compliance.responsible_gambling_enabled"],
+        },
+        payments: {
+          providers: ["telebirr", "cbe", "awash", "abyssinia", "dashen"],
+          minDepositSantim: all["payments.min_deposit_santim"],
+          maxDepositSantim: all["payments.max_deposit_santim"],
+          minWithdrawalSantim: all["payments.min_withdrawal_santim"],
+          maxWithdrawalSantim: all["payments.max_withdrawal_santim"],
+        },
+      };
     });
   }));
 
   // ---------- Player Auth ----------
-  router.post("/auth/otp/send", asyncHandler(async (req, res) => {
+  router.post("/auth/otp/send", authLimiter, asyncHandler(async (req, res) => {
     const body = z.object({
       phone: z.string().min(9),
       purpose: z.enum(["register", "login", "reset", "verify"]).default("register"),
@@ -70,7 +123,7 @@ export function createApiRouter(
     res.json(await authSvc.sendOtp(body.phone, body.purpose));
   }));
 
-  router.post("/auth/otp/verify", asyncHandler(async (req, res) => {
+  router.post("/auth/otp/verify", authLimiter, asyncHandler(async (req, res) => {
     const body = z.object({ phone: z.string(), purpose: z.string(), code: z.string().length(6) }).parse(req.body);
     await authSvc.verifyOtp(body.phone, body.purpose, body.code);
     res.json({ verified: true });
@@ -87,7 +140,7 @@ export function createApiRouter(
     });
   };
 
-  router.post("/auth/register", asyncHandler(async (req, res) => {
+  router.post("/auth/register", authLimiter, asyncHandler(async (req, res) => {
     const body = z.object({
       phone: z.string().min(9),
       password: z.string().min(6),
@@ -101,12 +154,21 @@ export function createApiRouter(
     res.status(201).json(result);
   }));
 
-  router.post("/auth/login", asyncHandler(async (req, res) => {
+  router.post("/auth/login", authLimiter, asyncHandler(async (req, res) => {
     const body = z.object({ phone: z.string().min(9), password: z.string().min(1) }).parse(req.body);
-    const result = await authSvc.loginPlayer(body.phone, body.password);
-    setAuthCookie(req, res, result.accessToken);
-    await audit({ actorType: "user", actorId: result.user.id, action: "user.login", entityType: "user", entityId: result.user.id, req });
-    res.json(result);
+    const ip = getClientIp(req);
+    const lockKey = `player:${ip}:${body.phone.trim()}`;
+    assertNotBruteForceLocked(lockKey);
+    try {
+      const result = await authSvc.loginPlayer(body.phone, body.password);
+      clearAuthFailures(lockKey);
+      setAuthCookie(req, res, result.accessToken);
+      await audit({ actorType: "user", actorId: result.user.id, action: "user.login", entityType: "user", entityId: result.user.id, req });
+      res.json(result);
+    } catch (err) {
+      recordAuthFailure(lockKey, ip, body.phone.trim());
+      throw err;
+    }
   }));
 
   router.post("/auth/logout", asyncHandler(async (_req, res) => {
@@ -115,12 +177,21 @@ export function createApiRouter(
   }));
 
   // ---------- Staff Auth & 2FA ----------
-  router.post("/staff/login", asyncHandler(async (req, res) => {
+  router.post("/staff/login", authLimiter, asyncHandler(async (req, res) => {
     const body = z.object({ email: z.string().email(), password: z.string().min(1), totpCode: z.string().optional() }).parse(req.body);
-    const result = await authSvc.loginStaff(body.email, body.password, body.totpCode, req.ip);
-    setAuthCookie(req, res, result.accessToken);
-    await audit({ actorType: "staff", actorId: result.staff.id, action: "staff.login", entityType: "staff", entityId: result.staff.id, req });
-    res.json(result);
+    const ip = getClientIp(req);
+    const lockKey = `staff:${ip}:${body.email.toLowerCase().trim()}`;
+    assertNotBruteForceLocked(lockKey);
+    try {
+      const result = await authSvc.loginStaff(body.email, body.password, body.totpCode, ip);
+      clearAuthFailures(lockKey);
+      setAuthCookie(req, res, result.accessToken);
+      await audit({ actorType: "staff", actorId: result.staff.id, action: "staff.login", entityType: "staff", entityId: result.staff.id, req });
+      res.json(result);
+    } catch (err) {
+      recordAuthFailure(lockKey, ip, body.email.toLowerCase().trim());
+      throw err;
+    }
   }));
 
   router.post("/staff/2fa/setup", requireAuth, requireRole("super_admin", "admin", "finance", "agent", "support"), asyncHandler(async (req, res) => {
@@ -205,7 +276,7 @@ export function createApiRouter(
   }));
 
   // ---------- Deposits & Withdrawals ----------
-  router.post("/deposits", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+  router.post("/deposits", requireAuth, requireRole("player"), walletMutationLimiter, requireIdempotencyKey, asyncHandler(async (req, res) => {
     const body = z.object({
       provider: z.enum(["telebirr", "cbe", "awash", "abyssinia", "dashen"]),
       claimedAmount: z.number().int().positive(),
@@ -234,7 +305,7 @@ export function createApiRouter(
     res.json({ items });
   }));
 
-  router.post("/withdrawals", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+  router.post("/withdrawals", requireAuth, requireRole("player"), walletMutationLimiter, requireIdempotencyKey, asyncHandler(async (req, res) => {
     const body = z.object({
       amount: z.number().int().positive(),
       destinationProvider: z.enum(["telebirr", "cbe", "awash", "abyssinia", "dashen"]),
@@ -497,7 +568,7 @@ export function createApiRouter(
     });
   }));
 
-  router.post("/bingo/rounds/:id/cards", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+  router.post("/bingo/rounds/:id/cards", requireAuth, requireRole("player"), walletMutationLimiter, requireIdempotencyKey, asyncHandler(async (req, res) => {
     const body = z
       .object({
         count: z.number().int().min(1).max(10).optional(),
@@ -533,21 +604,23 @@ export function createApiRouter(
   }));
 
   // ---------- Casino / Demo Slot / Provider Callbacks ----------
-  router.get("/games", asyncHandler(async (_req, res) => {
-    const items = db()
-      .prepare(
-        `SELECT g.*, gp.slug AS providerSlug, gp.name AS providerName, gp.adapter
-         FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId WHERE g.isActive = 1`,
-      )
-      .all();
-    res.json({ items, theoreticalSlotRtp: slotSvc.computeTheoreticalRtp() });
+  router.get("/games", asyncHandler(async (req, res) => {
+    await sendCachedJson(req, res, "public:games", 15_000, () => {
+      const items = db()
+        .prepare(
+          `SELECT g.*, gp.slug AS providerSlug, gp.name AS providerName, gp.adapter
+           FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId WHERE g.isActive = 1`,
+        )
+        .all();
+      return { items, theoreticalSlotRtp: slotSvc.computeTheoreticalRtp() };
+    });
   }));
 
-  router.get("/games/slot/config", asyncHandler(async (_req, res) => {
-    res.json(slotSvc.getSlotConfig());
+  router.get("/games/slot/config", asyncHandler(async (req, res) => {
+    await sendCachedJson(req, res, "public:slot:config", 10_000, () => slotSvc.getSlotConfig());
   }));
 
-  router.post("/games/demo-slot/spin", asyncHandler(async (req, res) => {
+  router.post("/games/demo-slot/spin", walletMutationLimiter, asyncHandler(async (req, res) => {
     const body = z.object({ betAmount: z.number().int().positive().max(10_000_000) }).parse(req.body);
     let userId: string | null = null;
     const authHeader = req.headers.authorization;
@@ -566,8 +639,8 @@ export function createApiRouter(
   }));
 
   // ---------- High or Low (Hi-Lo) ----------
-  router.get("/games/hilo/config", asyncHandler(async (_req, res) => {
-    res.json(await hiloSvc.getHiLoConfig());
+  router.get("/games/hilo/config", asyncHandler(async (req, res) => {
+    await sendCachedJson(req, res, "public:hilo:config", 10_000, () => hiloSvc.getHiLoConfig());
   }));
 
   router.get("/games/hilo/active", asyncHandler(async (req, res) => {
@@ -583,7 +656,7 @@ export function createApiRouter(
     res.json({ items });
   }));
 
-  router.post("/games/hilo/start", asyncHandler(async (req, res) => {
+  router.post("/games/hilo/start", walletMutationLimiter, asyncHandler(async (req, res) => {
     const body = z.object({
       mode: z.enum(["demo", "real"]).default("demo"),
       betAmount: z.number().int().positive().max(10_000_000),
@@ -594,7 +667,7 @@ export function createApiRouter(
     res.status(201).json(session);
   }));
 
-  router.post("/games/hilo/step", asyncHandler(async (req, res) => {
+  router.post("/games/hilo/step", walletMutationLimiter, asyncHandler(async (req, res) => {
     const body = z.object({
       sessionId: z.string().min(1),
       choice: z.enum(["high", "low", "skip"]),
@@ -603,7 +676,7 @@ export function createApiRouter(
     res.json(await hiloSvc.playStep(body.sessionId, userId, body.choice));
   }));
 
-  router.post("/games/hilo/cashout", asyncHandler(async (req, res) => {
+  router.post("/games/hilo/cashout", walletMutationLimiter, asyncHandler(async (req, res) => {
     const body = z.object({ sessionId: z.string().min(1) }).parse(req.body);
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
     res.json(await hiloSvc.cashoutSession(body.sessionId, userId));
@@ -615,7 +688,7 @@ export function createApiRouter(
     res.json(lucky50Svc.getRoomsOverview(userId));
   }));
 
-  router.post("/lucky50/rounds/:id/buy", requireAuth, requireRole("player"), requireIdempotencyKey, asyncHandler(async (req, res) => {
+  router.post("/lucky50/rounds/:id/buy", requireAuth, requireRole("player"), walletMutationLimiter, requireIdempotencyKey, asyncHandler(async (req, res) => {
     const body = z.object({
       cardNumbers: z.array(z.number().int().min(1).max(50)).min(1).max(50),
     }).parse(req.body);

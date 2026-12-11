@@ -1,6 +1,11 @@
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
+PRAGMA busy_timeout = 8000;
+PRAGMA synchronous = NORMAL;
+PRAGMA temp_store = MEMORY;
+PRAGMA cache_size = -64000;
+PRAGMA wal_autocheckpoint = 1000;
+PRAGMA trusted_schema = OFF;
 
 CREATE TABLE IF NOT EXISTS User (
   id TEXT PRIMARY KEY,
@@ -353,12 +358,22 @@ CREATE TABLE IF NOT EXISTS AuditLog (
   ip TEXT,
   userAgent TEXT,
   requestId TEXT,
+  prevHash TEXT,
+  entryHash TEXT,
   createdAt TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TRIGGER IF NOT EXISTS trg_audit_no_update BEFORE UPDATE ON AuditLog
 BEGIN SELECT RAISE(ABORT, 'AuditLog is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS trg_audit_no_delete BEFORE DELETE ON AuditLog
 BEGIN SELECT RAISE(ABORT, 'AuditLog is append-only'); END;
+
+-- Additional tamper-protection triggers for financial & config auditability
+CREATE TRIGGER IF NOT EXISTS trg_ledger_account_no_delete BEFORE DELETE ON LedgerAccount
+BEGIN SELECT RAISE(ABORT, 'LedgerAccount cannot be deleted'); END;
+CREATE TRIGGER IF NOT EXISTS trg_gamebet_no_update BEFORE UPDATE ON GameBet
+BEGIN SELECT RAISE(ABORT, 'GameBet is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS trg_gamebet_no_delete BEFORE DELETE ON GameBet
+BEGIN SELECT RAISE(ABORT, 'GameBet is append-only'); END;
 
 CREATE TABLE IF NOT EXISTS RiskEvent (
   id TEXT PRIMARY KEY,
@@ -382,6 +397,10 @@ CREATE TABLE IF NOT EXISTS SettingVersion (
   createdBy TEXT,
   createdAt TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TRIGGER IF NOT EXISTS trg_setting_version_no_update BEFORE UPDATE ON SettingVersion
+BEGIN SELECT RAISE(ABORT, 'SettingVersion is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS trg_setting_version_no_delete BEFORE DELETE ON SettingVersion
+BEGIN SELECT RAISE(ABORT, 'SettingVersion is append-only'); END;
 
 CREATE TABLE IF NOT EXISTS Role (
   id TEXT PRIMARY KEY,
@@ -463,3 +482,28 @@ CREATE TABLE IF NOT EXISTS Lucky50Ticket (
   UNIQUE (roundId, cardNumber)
 );
 CREATE INDEX IF NOT EXISTS idx_lucky50_ticket_user ON Lucky50Ticket(userId, roundId);
+
+-- Production composite indexes for high-concurrency reads, reporting & cleanup
+CREATE INDEX IF NOT EXISTS idx_user_status_created ON User(status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_wallet_updated ON Wallet(updatedAt);
+CREATE INDEX IF NOT EXISTS idx_idemp_expires ON IdempotencyKey(expiresAt);
+CREATE INDEX IF NOT EXISTS idx_otp_expires ON OtpCode(expiresAt);
+CREATE INDEX IF NOT EXISTS idx_deposit_user_status ON DepositRequest(userId, status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_deposit_agent_status ON DepositRequest(agentId, status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_deposit_created ON DepositRequest(createdAt);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_user_status ON WithdrawalRequest(userId, status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_status_created ON WithdrawalRequest(status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_agent_status ON WithdrawalRequest(assignedAgentId, status);
+CREATE INDEX IF NOT EXISTS idx_bingo_round_tpl_status ON BingoRound(templateId, status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_bingo_round_status_updated ON BingoRound(status, updatedAt);
+CREATE INDEX IF NOT EXISTS idx_bingo_card_round_user ON BingoCard(roundId, userId);
+CREATE INDEX IF NOT EXISTS idx_bingo_winner_round ON BingoWinner(roundId);
+CREATE INDEX IF NOT EXISTS idx_gamebet_user_created ON GameBet(userId, createdAt);
+CREATE INDEX IF NOT EXISTS idx_gamebet_round ON GameBet(roundId);
+CREATE INDEX IF NOT EXISTS idx_audit_created ON AuditLog(createdAt);
+CREATE INDEX IF NOT EXISTS idx_audit_action_created ON AuditLog(action, createdAt);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_created ON AuditLog(actorId, createdAt);
+CREATE INDEX IF NOT EXISTS idx_risk_created ON RiskEvent(createdAt);
+CREATE INDEX IF NOT EXISTS idx_risk_user_created ON RiskEvent(userId, createdAt);
+CREATE INDEX IF NOT EXISTS idx_hilo_mode_status ON HiLoSession(mode, status, createdAt);
+CREATE INDEX IF NOT EXISTS idx_lucky50_round_status ON Lucky50Round(status, createdAt);

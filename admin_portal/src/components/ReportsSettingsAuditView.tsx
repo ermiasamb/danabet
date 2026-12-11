@@ -283,17 +283,23 @@ export function AuditAndSecurityView({
   const [filter, setFilter] = useState("");
   const [logs, setLogs] = useState<Array<{ id: string; actorType: string; actorId: string | null; action: string; entityType: string | null; entityId: string | null; ipAddress: string | null; createdAt: string }>>([]);
   const [riskEvents, setRiskEvents] = useState<Array<{ id: string; type: string; severity: string; createdAt: string }>>([]);
+  const [auditChain, setAuditChain] = useState<{ valid: boolean; checked: number; legacyUnchained: number; reason?: string } | null>(null);
+  const [cacheStats, setCacheStats] = useState<{ entries: number; hitRatePct: number; hits: number; misses: number } | null>(null);
   const [totpSecret, setTotpSecret] = useState<string | null>(null);
   const [totpCode, setTotpCode] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const res = await apiFetch<{ logs: typeof logs; riskEvents: typeof riskEvents }>(
-        `/admin/audit?action=${encodeURIComponent(filter)}`,
-        { token },
-      );
+      const res = await apiFetch<{
+        logs: typeof logs;
+        riskEvents: typeof riskEvents;
+        auditChain?: typeof auditChain;
+        cacheStats?: typeof cacheStats;
+      }>(`/admin/audit?action=${encodeURIComponent(filter)}`, { token });
       setLogs(res.logs);
       setRiskEvents(res.riskEvents);
+      if (res.auditChain) setAuditChain(res.auditChain);
+      if (res.cacheStats) setCacheStats(res.cacheStats);
     } catch (e) {
       onToast((e as Error).message, true);
     }
@@ -334,8 +340,33 @@ export function AuditAndSecurityView({
         <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
           <ShieldAlert className="w-5 h-5 text-[#F5B82E]" /> Audit Logs, Risk Monitor &amp; Staff 2FA
         </h2>
-        <p className="text-xs text-slate-400">Immutable compliance logs, security risk events, and staff TOTP enrollment.</p>
+        <p className="text-xs text-slate-400">Immutable SHA-256 hash-chained compliance logs, security risk events, and staff TOTP enrollment.</p>
       </div>
+
+      {auditChain && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className={`bg-[#0E131F] border rounded-sm p-4 ${auditChain.valid ? "border-emerald-500/35" : "border-rose-500/50"}`}>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">Tamper-Evident Audit Hash Chain</div>
+            <div className={`text-sm font-black mt-1 ${auditChain.valid ? "text-emerald-400" : "text-rose-400"}`}>
+              {auditChain.valid ? "VERIFIED INTACT" : `TAMPER ALERT: ${auditChain.reason}`}
+            </div>
+            <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">
+              Chained rows verified: {auditChain.checked} · Legacy pre-chain rows: {auditChain.legacyUnchained}
+            </div>
+          </div>
+          {cacheStats && (
+            <div className="bg-[#0E131F] border border-white/[0.08] rounded-sm p-4">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400">Backend Hot-Path Cache</div>
+              <div className="text-sm font-black text-[#F5B82E] font-mono-num mt-1">
+                {cacheStats.hitRatePct}% Hit Rate ({cacheStats.entries} entries)
+              </div>
+              <div className="text-[10px] font-mono-num text-slate-400 mt-0.5">
+                Hits: {cacheStats.hits} · Misses: {cacheStats.misses}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Staff 2FA Enrollment Card */}
       <div className="bg-[#0E131F] border border-white/[0.08] rounded-md p-5 flex flex-wrap items-center justify-between gap-4">

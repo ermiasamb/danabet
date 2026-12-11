@@ -27,10 +27,13 @@ export function newIdempotencyKey(): string {
   return `adm-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const inflightGets = new Map<string, Promise<unknown>>();
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit & { token?: string | null; idempotencyKey?: string } = {},
 ): Promise<T> {
+  const method = (options.method ?? "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type") && options.body && !(options.body instanceof FormData)) {
     headers.set("Content-Type", "application/json");
@@ -43,25 +46,45 @@ export async function apiFetch<T = unknown>(
     headers.set("Idempotency-Key", options.idempotencyKey);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-    credentials: "include",
-    cache: "no-store",
-  });
+  const exec = async (): Promise<T> => {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+      credentials: "include",
+      cache: "no-store",
+      signal: options.signal ?? (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(15_000) : undefined),
+    });
 
-  const text = await res.text();
-  let json: Record<string, unknown> = {};
-  try {
-    json = text ? JSON.parse(text) : {};
-  } catch {
-    json = { message: text };
+    const text = await res.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = { message: text };
+    }
+
+    if (!res.ok) {
+      const errObj = json.error as { message?: string } | string | undefined;
+      const errMsg =
+        (typeof errObj === "object" && errObj?.message) ||
+        (typeof errObj === "string" && errObj) ||
+        (json.message as string) ||
+        `Request failed (${res.status})`;
+      throw new Error(errMsg);
+    }
+    return json as T;
+  };
+
+  if (method === "GET" && !options.signal) {
+    const key = `${options.token ?? ""}:${path}`;
+    const existing = inflightGets.get(key);
+    if (existing) return existing as Promise<T>;
+    const p = exec().finally(() => inflightGets.delete(key));
+    inflightGets.set(key, p);
+    return p;
   }
 
-  if (!res.ok) {
-    throw new Error((json.message as string) || (json.error as string) || `Request failed (${res.status})`);
-  }
-  return json as T;
+  return exec();
 }
 
 export function downloadCsv(filename: string, rows: Array<Record<string, unknown>>) {

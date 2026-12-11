@@ -3,9 +3,11 @@ import { Router } from "express";
 import { z } from "zod";
 import { db, newId, nowIso } from "../db";
 import { ApiError, asyncHandler } from "../utils/http";
-import { audit } from "../utils/audit";
+import { audit, verifyAuditChain } from "../utils/audit";
+import { appCache } from "../utils/cache";
 import { getRolePermissions, requireAuth, requirePermission } from "../middleware/auth";
 import { requireIdempotencyKey, saveIdempotencyResponse } from "../middleware/idempotency";
+import { adminLimiter } from "../middleware/security";
 import * as ledgerSvc from "../modules/wallet/ledger.service";
 import * as paymentsSvc from "../modules/payments/payments.service";
 import * as bingoSvc from "../modules/bingo/bingo.service";
@@ -16,7 +18,7 @@ import * as slotSvc from "../modules/games/slot.service";
 
 export function createAdminRouter() {
   const router = Router();
-  router.use(requireAuth);
+  router.use(requireAuth, adminLimiter);
 
   // ---------- Executive Dashboard (Filterable + Charts + Breakdown) ----------
   router.get("/overview", requirePermission("dashboard.view"), asyncHandler(async (req, res) => {
@@ -1161,6 +1163,7 @@ export function createAdminRouter() {
         req.params.id,
       );
     await audit({ actorType: "staff", actorId: req.auth!.sub, action: "game.update", entityType: "game", entityId: req.params.id, after: body, req });
+    appCache.invalidatePrefix("public:");
     res.json({ ok: true });
   }));
 
@@ -1250,7 +1253,16 @@ export function createAdminRouter() {
       .prepare("SELECT * FROM AuditLog WHERE action LIKE ? ORDER BY createdAt DESC LIMIT 100")
       .all(action);
     const riskEvents = db().prepare("SELECT * FROM RiskEvent ORDER BY createdAt DESC LIMIT 50").all();
-    res.json({ logs, riskEvents });
+    res.json({
+      logs,
+      riskEvents,
+      auditChain: verifyAuditChain(5000),
+      cacheStats: appCache.stats(),
+    });
+  }));
+
+  router.get("/audit/verify-chain", requirePermission("audit.view"), asyncHandler(async (_req, res) => {
+    res.json(verifyAuditChain(10000));
   }));
 
   return router;
