@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { config } from "../config";
-import { db, newId, nowIso } from "../db";
+import { db, dbDriver, newId, nowIso } from "../db";
 import { ApiError, asyncHandler } from "../utils/http";
 import { audit } from "../utils/audit";
 import { appCache } from "../utils/cache";
@@ -66,17 +66,18 @@ export function createApiRouter(
   const router = Router();
 
   router.get("/health", asyncHandler(async (_req, res) => {
-    db().prepare("SELECT 1 AS ok").get();
-    res.json({ ok: true, service: "danabet-api", role: config.APP_ROLE, time: new Date().toISOString() });
+    await db().prepare("SELECT 1 AS ok").get();
+    res.json({ ok: true, service: "danabet-api", db: dbDriver(), role: config.APP_ROLE, time: new Date().toISOString() });
   }));
 
   router.get("/ready", asyncHandler(async (_req, res) => {
-    db().prepare("SELECT 1 AS ok").get();
+    await db().prepare("SELECT 1 AS ok").get();
     const zeroSum = await ledgerSvc.verifyZeroSum();
     const mem = process.memoryUsage();
     res.status(zeroSum.balanced ? 200 : 503).json({
       ready: zeroSum.balanced,
       service: "danabet-api",
+      db: dbDriver(),
       role: config.APP_ROLE,
       pid: process.pid,
       uptimeSec: Math.round(process.uptime()),
@@ -207,7 +208,7 @@ export function createApiRouter(
 
   // ---------- User Profile & Compliance ----------
   router.get("/me", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
-    const user = db()
+    const user = await db()
       .prepare("SELECT id, phone, email, status, kycLevel, language, referralCode, createdAt FROM User WHERE id = ?")
       .get(req.auth!.sub);
     if (!user) throw new ApiError(404, "USER_NOT_FOUND", "User not found");
@@ -227,17 +228,17 @@ export function createApiRouter(
 
   router.patch("/me/language", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
     const body = z.object({ language: z.enum(["en", "am"]) }).parse(req.body);
-    db().prepare("UPDATE User SET language = ?, updatedAt = ? WHERE id = ?").run(body.language, nowIso(), req.auth!.sub);
+    await db().prepare("UPDATE User SET language = ?, updatedAt = ? WHERE id = ?").run(body.language, nowIso(), req.auth!.sub);
     res.json({ language: body.language });
   }));
 
   router.post("/me/kyc", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
     const body = z.object({ type: z.enum(["national_id", "passport", "selfie"]), reference: z.string().min(3) }).parse(req.body);
     const id = newId();
-    db()
+    await db()
       .prepare("INSERT INTO KycDocument (id, userId, type, storageKey, status) VALUES (?, ?, ?, ?, 'pending')")
       .run(id, req.auth!.sub, body.type, body.reference);
-    const doc = db().prepare("SELECT * FROM KycDocument WHERE id = ?").get(id);
+    const doc = await db().prepare("SELECT * FROM KycDocument WHERE id = ?").get(id);
     await audit({ actorType: "user", actorId: req.auth!.sub, action: "kyc.submit", entityType: "kyc", entityId: id, req });
     res.status(201).json(doc);
   }));
@@ -246,10 +247,10 @@ export function createApiRouter(
     const body = z.object({ days: z.number().int().min(1).max(365), reason: z.string().optional() }).parse(req.body);
     const until = new Date(Date.now() + body.days * 86400 * 1000).toISOString();
     const id = newId();
-    db()
+    await db()
       .prepare("INSERT INTO SelfExclusion (id, userId, until, reason) VALUES (?, ?, ?, ?)")
       .run(id, req.auth!.sub, until, body.reason ?? null);
-    db().prepare("UPDATE User SET status = 'self_excluded', updatedAt = ? WHERE id = ?").run(nowIso(), req.auth!.sub);
+    await db().prepare("UPDATE User SET status = 'self_excluded', updatedAt = ? WHERE id = ?").run(nowIso(), req.auth!.sub);
     await audit({ actorType: "user", actorId: req.auth!.sub, action: "user.self_exclude", after: { days: body.days, until }, req });
     res.status(201).json({ id, until });
   }));
@@ -261,11 +262,11 @@ export function createApiRouter(
   }));
 
   router.get("/wallet/transactions", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
-    const acc = db()
+    const acc = await db()
       .prepare("SELECT id FROM LedgerAccount WHERE code = ?")
-      .get(ledgerSvc.userAccountCode(req.auth!.sub)) as { id: string } | undefined;
+      .get<{ id: string }>(ledgerSvc.userAccountCode(req.auth!.sub));
     if (!acc) return res.json({ items: [] });
-    const items = db()
+    const items = await db()
       .prepare(
         `SELECT le.id, lt.type, le.direction, le.amount, le.balanceAfter, lt.referenceType, lt.referenceId, le.createdAt
          FROM LedgerEntry le JOIN LedgerTransaction lt ON lt.id = le.transactionId
@@ -295,7 +296,7 @@ export function createApiRouter(
   }));
 
   router.get("/deposits", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
-    const items = db()
+    const items = await db()
       .prepare(
         `SELECT d.*, apa.provider, apa.accountNumber, apa.accountName
          FROM DepositRequest d LEFT JOIN AgentPaymentAccount apa ON apa.id = d.paymentAccountId
@@ -313,14 +314,14 @@ export function createApiRouter(
       destinationName: z.string().min(2),
     }).parse(req.body);
     const key = (req as typeof req & { idempotencyKey: string }).idempotencyKey;
-    const wr = await paymentsSvc.createWithdrawalRequest({ userId: req.auth!.sub, ...body, idempotencyKey: key }) as { id: string };
+    const wr = (await paymentsSvc.createWithdrawalRequest({ userId: req.auth!.sub, ...body, idempotencyKey: key })) as { id: string };
     await saveIdempotencyResponse(req, wr);
     await audit({ actorType: "user", actorId: req.auth!.sub, action: "withdrawal.create", entityType: "withdrawal", entityId: wr.id, after: wr, req });
     res.status(201).json(wr);
   }));
 
   router.get("/withdrawals", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
-    const items = db()
+    const items = await db()
       .prepare("SELECT * FROM WithdrawalRequest WHERE userId = ? ORDER BY createdAt DESC LIMIT 30")
       .all(req.auth!.sub);
     res.json({ items });
@@ -328,12 +329,12 @@ export function createApiRouter(
 
   // ---------- Agent Portal ----------
   router.get("/agent/queue", requireAuth, requirePermission("deposit.verify"), asyncHandler(async (req, res) => {
-    const agent = db().prepare("SELECT * FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as
-      | { id: string; displayName: string; currentUnsettledAmount: number }
-      | undefined;
+    const agent = await db()
+      .prepare("SELECT * FROM Agent WHERE staffUserId = ?")
+      .get<{ id: string; displayName: string; currentUnsettledAmount: number }>(req.auth!.sub);
     if (!agent) throw new ApiError(404, "AGENT_NOT_FOUND", "Agent profile not found");
-    const paymentAccounts = db().prepare("SELECT * FROM AgentPaymentAccount WHERE agentId = ?").all(agent.id);
-    const deposits = db()
+    const paymentAccounts = await db().prepare("SELECT * FROM AgentPaymentAccount WHERE agentId = ?").all(agent.id);
+    const deposits = await db()
       .prepare(
         `SELECT d.*, u.phone AS userPhone, apa.provider
          FROM DepositRequest d JOIN User u ON u.id = d.userId
@@ -342,7 +343,7 @@ export function createApiRouter(
          ORDER BY d.createdAt ASC`,
       )
       .all(agent.id);
-    const withdrawals = db()
+    const withdrawals = await db()
       .prepare(
         `SELECT w.*, u.phone AS userPhone FROM WithdrawalRequest w JOIN User u ON u.id = w.userId
          WHERE w.assignedAgentId = ? AND w.status = 'assigned' ORDER BY w.createdAt ASC`,
@@ -362,14 +363,14 @@ export function createApiRouter(
       verifiedAmount: z.number().int().positive().optional(),
       rejectReason: z.string().optional(),
     }).parse(req.body);
-    const agent = db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as { id: string } | undefined;
-    const updated = await paymentsSvc.verifyDeposit({
+    const agent = await db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get<{ id: string }>(req.auth!.sub);
+    const updated = (await paymentsSvc.verifyDeposit({
       depositId: req.params.id,
       actorId: req.auth!.sub,
       actorRole: req.auth!.role,
       agentId: agent?.id ?? null,
       ...body,
-    }) as { id: string };
+    })) as { id: string };
     await saveIdempotencyResponse(req, updated);
     await audit({ actorType: "staff", actorId: req.auth!.sub, action: `deposit.${body.action}`, entityType: "deposit", entityId: updated.id, after: updated, req });
     res.json(updated);
@@ -377,14 +378,14 @@ export function createApiRouter(
 
   router.post("/agent/withdrawals/:id/payout", requireAuth, requirePermission("withdrawal.payout"), requireIdempotencyKey, asyncHandler(async (req, res) => {
     const body = z.object({ payoutReference: z.string().min(3), payoutProofKey: z.string().optional() }).parse(req.body);
-    const agent = db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get(req.auth!.sub) as { id: string } | undefined;
-    const updated = await paymentsSvc.markWithdrawalPaid({
+    const agent = await db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get<{ id: string }>(req.auth!.sub);
+    const updated = (await paymentsSvc.markWithdrawalPaid({
       withdrawalId: req.params.id,
       actorId: req.auth!.sub,
       actorRole: req.auth!.role,
       agentId: agent?.id ?? null,
       ...body,
-    }) as { id: string };
+    })) as { id: string };
     await saveIdempotencyResponse(req, updated);
     await audit({ actorType: "staff", actorId: req.auth!.sub, action: "withdrawal.paid", entityType: "withdrawal", entityId: updated.id, after: updated, req });
     res.json(updated);
@@ -392,33 +393,36 @@ export function createApiRouter(
 
   // ---------- Bingo Rooms & Gameplay ----------
   router.get("/bingo/rooms", asyncHandler(async (req, res) => {
-    const templates = db().prepare("SELECT * FROM BingoRoomTemplate WHERE isActive = 1 ORDER BY ticketPrice ASC").all() as Array<{
-      id: string;
-      name: string;
-      ticketPrice: number;
-      stages: string;
-    }>;
-    const rounds = db()
+    const templates = await db()
+      .prepare("SELECT * FROM BingoRoomTemplate WHERE isActive = 1 ORDER BY ticketPrice ASC")
+      .all<{
+        id: string;
+        name: string;
+        ticketPrice: number;
+        stages: string;
+      }>();
+    const recentSettledIso = new Date(Date.now() - 12_000).toISOString();
+    const rounds = await db()
       .prepare(
         `SELECT r.*, t.name AS templateName FROM BingoRound r
          JOIN BingoRoomTemplate t ON t.id = r.templateId
          WHERE r.status IN ('lobby', 'drawing')
-            OR (r.status = 'settled' AND r.updatedAt >= datetime('now', '-12 seconds'))
+            OR (r.status = 'settled' AND r.updatedAt >= ?)
          ORDER BY r.createdAt DESC`,
       )
-      .all() as Array<{
-      id: string;
-      templateId: string;
-      templateName: string;
-      status: string;
-      settingsSnapshot: string;
-      serverSeedHash: string;
-      drawnNumbers: string;
-      currentBall: number | null;
-      pool: number;
-      playerCount: number;
-      startsAt: string | null;
-    }>;
+      .all<{
+        id: string;
+        templateId: string;
+        templateName: string;
+        status: string;
+        settingsSnapshot: string;
+        serverSeedHash: string;
+        drawnNumbers: string;
+        currentBall: number | null;
+        pool: number;
+        playerCount: number;
+        startsAt: string | null;
+      }>(recentSettledIso);
 
     let userId: string | null = null;
     const authHeader = req.headers.authorization;
@@ -432,25 +436,26 @@ export function createApiRouter(
     const roundIds = rounds.map((r) => r.id);
     const allCardsInRooms =
       roundIds.length > 0
-        ? (db()
+        ? await db()
             .prepare(
               `SELECT roundId, cardNumber FROM BingoCard WHERE roundId IN (${roundIds.map(() => "?").join(",")})`,
             )
-            .all(...roundIds) as Array<{ roundId: string; cardNumber: number | null }>)
+            .all<{ roundId: string; cardNumber: number | null }>(...roundIds)
         : [];
 
+    const activeCardsSinceIso = new Date(Date.now() - 10 * 60_000).toISOString();
     const myCards = userId
-      ? (db()
+      ? await db()
           .prepare(
             `SELECT bc.*, bw.prize AS wonAmount, r.status AS roundStatus, r.pool AS roundPool, t.name AS templateName, r.settingsSnapshot
              FROM BingoCard bc
              JOIN BingoRound r ON r.id = bc.roundId
              JOIN BingoRoomTemplate t ON t.id = r.templateId
              LEFT JOIN BingoWinner bw ON bw.cardId = bc.id
-             WHERE bc.userId = ? AND (r.status IN ('lobby', 'drawing') OR r.updatedAt >= datetime('now', '-10 minutes'))
+             WHERE bc.userId = ? AND (r.status IN ('lobby', 'drawing') OR r.updatedAt >= ?)
              ORDER BY bc.createdAt DESC`,
           )
-          .all(userId) as Array<{
+          .all<{
             id: string;
             roundId: string;
             cardNumber: number | null;
@@ -463,7 +468,7 @@ export function createApiRouter(
             templateName: string;
             settingsSnapshot: string;
             createdAt: string;
-          }>)
+          }>(userId, activeCardsSinceIso)
       : [];
 
     res.json({
@@ -521,7 +526,7 @@ export function createApiRouter(
     if (!Number.isInteger(cardNumber) || cardNumber < 1 || cardNumber > bingoSvc.TOTAL_CARD_SLOTS) {
       throw new ApiError(400, "INVALID_SLOT", `Card number must be 1-${bingoSvc.TOTAL_CARD_SLOTS}`);
     }
-    const existing = db()
+    const existing = await db()
       .prepare("SELECT id FROM BingoCard WHERE roundId = ? AND cardNumber = ?")
       .get(req.params.id, cardNumber);
     res.json({
@@ -533,26 +538,24 @@ export function createApiRouter(
   }));
 
   router.get("/bingo/rounds/:id", asyncHandler(async (req, res) => {
-    const r = db()
+    const r = await db()
       .prepare(
         `SELECT r.*, t.name AS templateName FROM BingoRound r JOIN BingoRoomTemplate t ON t.id = r.templateId WHERE r.id = ?`,
       )
-      .get(req.params.id) as
-      | {
-          id: string;
-          templateName: string;
-          status: string;
-          settingsSnapshot: string;
-          serverSeedHash: string;
-          serverSeed: string | null;
-          drawnNumbers: string;
-          currentBall: number | null;
-          pool: number;
-          playerCount: number;
-        }
-      | undefined;
+      .get<{
+        id: string;
+        templateName: string;
+        status: string;
+        settingsSnapshot: string;
+        serverSeedHash: string;
+        serverSeed: string | null;
+        drawnNumbers: string;
+        currentBall: number | null;
+        pool: number;
+        playerCount: number;
+      }>(req.params.id);
     if (!r) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
-    const winners = db().prepare("SELECT * FROM BingoWinner WHERE roundId = ?").all(r.id);
+    const winners = await db().prepare("SELECT * FROM BingoWinner WHERE roundId = ?").all(r.id);
     res.json({
       id: r.id,
       templateName: r.templateName,
@@ -580,13 +583,12 @@ export function createApiRouter(
       .parse(req.body);
     const key = (req as typeof req & { idempotencyKey: string }).idempotencyKey;
     const cards = await bingoSvc.buyCards(req.params.id, req.auth!.sub, body.count ?? 1, key, body.cardNumbers);
-    const updatedRound = db().prepare("SELECT pool, playerCount FROM BingoRound WHERE id = ?").get(req.params.id) as {
-      pool: number;
-      playerCount: number;
-    };
-    const takenRows = db()
+    const updatedRound = (await db()
+      .prepare("SELECT pool, playerCount FROM BingoRound WHERE id = ?")
+      .get<{ pool: number; playerCount: number }>(req.params.id))!;
+    const takenRows = await db()
       .prepare("SELECT cardNumber FROM BingoCard WHERE roundId = ? AND cardNumber IS NOT NULL")
-      .all(req.params.id) as Array<{ cardNumber: number }>;
+      .all<{ cardNumber: number }>(req.params.id);
     emitBingo(req.params.id, "round:updated", {
       roundId: req.params.id,
       pool: updatedRound.pool,
@@ -605,8 +607,8 @@ export function createApiRouter(
 
   // ---------- Casino / Demo Slot / Provider Callbacks ----------
   router.get("/games", asyncHandler(async (req, res) => {
-    await sendCachedJson(req, res, "public:games", 15_000, () => {
-      const items = db()
+    await sendCachedJson(req, res, "public:games", 15_000, async () => {
+      const items = await db()
         .prepare(
           `SELECT g.*, gp.slug AS providerSlug, gp.name AS providerName, gp.adapter
            FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId WHERE g.isActive = 1`,
@@ -685,7 +687,7 @@ export function createApiRouter(
   // ---------- Lucky 50 (Pick 1-50 Full-Pool Rooms, 60% / 20% / 20%) ----------
   router.get("/lucky50/rooms", asyncHandler(async (req, res) => {
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
-    res.json(lucky50Svc.getRoomsOverview(userId));
+    res.json(await lucky50Svc.getRoomsOverview(userId));
   }));
 
   router.post("/lucky50/rounds/:id/buy", requireAuth, requireRole("player"), walletMutationLimiter, requireIdempotencyKey, asyncHandler(async (req, res) => {

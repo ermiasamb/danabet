@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { authenticator } from "otplib";
-import { db, initDb } from "../src/db";
+import { db, dbDriver, forUpdate, initDb } from "../src/db";
 import { ensureSeeded } from "../prisma/seed";
 import * as authSvc from "../src/modules/auth/auth.service";
 import * as ledgerSvc from "../src/modules/wallet/ledger.service";
@@ -15,7 +15,7 @@ describe("Danabet Core Platform Tests", () => {
     process.env.APP_ENV = "test";
     process.env.JWT_ACCESS_SECRET = "test-access-secret-1234567890";
     process.env.JWT_REFRESH_SECRET = "test-refresh-secret-1234567890";
-    initDb(":memory:");
+    await initDb(":memory:");
     await ensureSeeded();
   });
 
@@ -32,13 +32,14 @@ describe("Danabet Core Platform Tests", () => {
     });
     expect(reg.user.phone).toBe("+251912345678");
     expect(reg.user.language).toBe("am");
+    expect(dbDriver()).toBe("sqlite");
+    expect(forUpdate("SELECT * FROM Wallet WHERE userId = ?")).toBe("SELECT * FROM Wallet WHERE userId = ?");
   });
 
   it("enforces double-entry ledger zero-sum, non-negative balance, idempotency, and append-only triggers", async () => {
     const reg = await authSvc.registerPlayer({ phone: "0912000001", password: "Password1", ageConfirmed: true });
     const uid = reg.user.id;
 
-    // Credit 100 ETB (10000 santim) idempotently twice -> only credited once
     await ledgerSvc.postTransaction({
       type: "deposit",
       idempotencyKey: "dep-idem-1",
@@ -58,7 +59,6 @@ describe("Danabet Core Platform Tests", () => {
     const w = await ledgerSvc.getWallet(uid);
     expect(w.balance).toBe(10000);
 
-    // Overdraw must fail
     await expect(
       ledgerSvc.postTransaction({
         type: "bet",
@@ -70,9 +70,8 @@ describe("Danabet Core Platform Tests", () => {
       }),
     ).rejects.toThrow(/Insufficient/);
 
-    // Append-only trigger blocks UPDATE / DELETE on LedgerEntry
-    expect(() => db().prepare("UPDATE LedgerEntry SET amount = 999999").run()).toThrow(/append-only/);
-    expect(() => db().prepare("DELETE FROM LedgerEntry").run()).toThrow(/append-only/);
+    await expect(db().prepare("UPDATE LedgerEntry SET amount = 999999").run()).rejects.toThrow(/append-only/);
+    await expect(db().prepare("DELETE FROM LedgerEntry").run()).rejects.toThrow(/append-only/);
 
     const zero = await ledgerSvc.verifyZeroSum();
     expect(zero.balanced).toBe(true);
@@ -93,15 +92,13 @@ describe("Danabet Core Platform Tests", () => {
 
   it("runs full manual agent deposit + withdrawal cycle and computes agent settlement math", async () => {
     const p = await authSvc.registerPlayer({ phone: "0922334455", password: "Password1", ageConfirmed: true });
-    // Upgrade KYC so player can withdraw >= 1,000 ETB
-    db().prepare("UPDATE User SET kycLevel = 1 WHERE id = ?").run(p.user.id);
+    await db().prepare("UPDATE User SET kycLevel = 1 WHERE id = ?").run(p.user.id);
 
     const dep = (await paymentsSvc.createDepositRequest(p.user.id, "telebirr", 200000)) as {
       id: string;
       agentId: string;
     };
     await paymentsSvc.submitDepositProof(dep.id, p.user.id, "TB-TX-998877");
-    // Duplicate bank ref rejected
     const dep2 = (await paymentsSvc.createDepositRequest(p.user.id, "telebirr", 10000)) as { id: string };
     await expect(paymentsSvc.submitDepositProof(dep2.id, p.user.id, "TB-TX-998877")).rejects.toThrow(/already submitted/);
 
@@ -115,9 +112,8 @@ describe("Danabet Core Platform Tests", () => {
     });
 
     const wAfterDep = await ledgerSvc.getWallet(p.user.id);
-    expect(wAfterDep.balance).toBe(200000); // 2,000 ETB
+    expect(wAfterDep.balance).toBe(200000);
 
-    // Withdrawal 500 ETB (50,000 santim)
     const wr = (await paymentsSvc.createWithdrawalRequest({
       userId: p.user.id,
       amount: 50000,
@@ -148,7 +144,6 @@ describe("Danabet Core Platform Tests", () => {
     expect(wFinal.balance).toBe(150000);
     expect(wFinal.lockedBalance).toBe(0);
 
-    // Settlement formula: (200000 - 5% = 190000) - (50000 + 2% = 51000) = 139000 santim
     const summary = await paymentsSvc.computeAgentSettlementSummary(
       dep.agentId,
       new Date(Date.now() - 3600_000),
@@ -175,31 +170,29 @@ describe("Danabet Core Platform Tests", () => {
       });
     }
 
-    const lobby = db().prepare("SELECT id FROM BingoRound WHERE status='lobby' LIMIT 1").get() as { id: string };
+    const lobby = (await db().prepare("SELECT id FROM BingoRound WHERE status='lobby' LIMIT 1").get<{ id: string }>())!;
     await bingoSvc.buyCards(lobby.id, p1.user.id, 3, "buy-p1");
     await bingoSvc.buyCards(lobby.id, p2.user.id, 2, "buy-p2");
     await bingoSvc.startDrawing(lobby.id);
 
     for (let i = 0; i < 75; i++) {
-      const r = db().prepare("SELECT status FROM BingoRound WHERE id = ?").get(lobby.id) as { status: string };
+      const r = (await db().prepare("SELECT status FROM BingoRound WHERE id = ?").get<{ status: string }>(lobby.id))!;
       if (r.status === "settled") break;
       await bingoSvc.drawNext(lobby.id);
     }
 
-    const roundAfter = db().prepare("SELECT status, pool FROM BingoRound WHERE id = ?").get(lobby.id) as {
-      status: string;
-      pool: number;
-    };
+    const roundAfter = (await db()
+      .prepare("SELECT status, pool FROM BingoRound WHERE id = ?")
+      .get<{ status: string; pool: number }>(lobby.id))!;
     expect(roundAfter.status).toBe("settled");
     expect(roundAfter.pool).toBe(0);
 
-    // Round pool ledger account must sum to exactly 0
-    const poolAcc = db()
+    const poolAcc = (await db()
       .prepare("SELECT id FROM LedgerAccount WHERE code = ?")
-      .get(ledgerSvc.roundPoolCode(lobby.id)) as { id: string };
-    const poolBal = db()
+      .get<{ id: string }>(ledgerSvc.roundPoolCode(lobby.id)))!;
+    const poolBal = (await db()
       .prepare("SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS bal FROM LedgerEntry WHERE accountId = ?")
-      .get(poolAcc.id) as { bal: number };
+      .get<{ bal: number }>(poolAcc.id))!;
     expect(poolBal.bal).toBe(0);
     expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
   });
@@ -213,7 +206,6 @@ describe("Danabet Core Platform Tests", () => {
     expect(spin.mode).toBe("DEMO");
     expect((await ledgerSvc.getWallet(p.user.id)).balance).toBe(0);
 
-    // Real-money provider callback flow
     await ledgerSvc.postTransaction({
       type: "deposit",
       idempotencyKey: `fund-slot-${p.user.id}`,
@@ -237,7 +229,7 @@ describe("Danabet Core Platform Tests", () => {
     expect(slotSvc.verifyProviderSignature(JSON.stringify(betPayload), sig)).toBe(true);
 
     const res1 = await slotSvc.handleSeamlessCallback(betPayload);
-    const res2 = await slotSvc.handleSeamlessCallback(betPayload); // duplicate tx id
+    const res2 = await slotSvc.handleSeamlessCallback(betPayload);
     expect(res1.balance).toBe(15000);
     expect(res2.replayed).toBe(true);
     expect(res2.balance).toBe(15000);
@@ -273,7 +265,7 @@ describe("Danabet Core Platform Tests", () => {
         ],
       });
     }
-    const lobby = db().prepare("SELECT id FROM BingoRound WHERE status = 'lobby' LIMIT 1").get() as { id: string };
+    const lobby = (await db().prepare("SELECT id FROM BingoRound WHERE status = 'lobby' LIMIT 1").get<{ id: string }>())!;
     const preview47 = bingoSvc.generateCardForSlot(lobby.id, 47);
     const bought = await bingoSvc.buyCards(lobby.id, p1.user.id, 2, "cartela-buy-1", [47, 71]);
     expect(bought.map((c) => c.cardNumber)).toEqual([47, 71]);
@@ -327,7 +319,7 @@ describe("Danabet Core Platform Tests", () => {
       });
     }
 
-    const overview = lucky50Svc.getRoomsOverview(p1.user.id);
+    const overview = await lucky50Svc.getRoomsOverview(p1.user.id);
     expect(overview.rooms.map((r) => r.template.ticketPrice)).toEqual([
       1000, 2000, 5000, 10000, 20000, 50000, 100000,
     ]);
@@ -342,7 +334,7 @@ describe("Danabet Core Platform Tests", () => {
     expect(buy1.soldCount).toBe(25);
     expect(buy1.status).toBe("lobby");
 
-    expect(() => lucky50Svc.settleRound(room100.round.id)).toThrow(/50 numbers/);
+    await expect(lucky50Svc.settleRound(room100.round.id)).rejects.toThrow(/50 numbers/);
 
     const buy2 = await lucky50Svc.buyCards(
       room100.round.id,
@@ -353,7 +345,7 @@ describe("Danabet Core Platform Tests", () => {
     expect(buy2.soldCount).toBe(50);
     expect(buy2.status).toBe("drawing");
 
-    const settled = lucky50Svc.settleRound(room100.round.id)!;
+    const settled = (await lucky50Svc.settleRound(room100.round.id))!;
     expect(settled.pool).toBe(500000);
     expect(settled.firstPrize).toBe(300000);
     expect(settled.secondPrize).toBe(100000);
@@ -370,21 +362,37 @@ describe("Danabet Core Platform Tests", () => {
     await audit({ actorType: "staff", actorId: "admin-1", action: "test.action.1", entityType: "setting", entityId: "k1", after: { v: 1 } });
     await audit({ actorType: "staff", actorId: "admin-1", action: "test.action.2", entityType: "setting", entityId: "k2", after: { v: 2 } });
 
-    const chain = verifyAuditChain();
+    const chain = await verifyAuditChain();
     expect(chain.valid).toBe(true);
     expect(chain.checked).toBeGreaterThanOrEqual(2);
 
-    // Append-only triggers block UPDATE/DELETE on AuditLog and SettingVersion
-    expect(() => db().exec("UPDATE AuditLog SET action = 'tampered'")).toThrow(/append-only/i);
-    expect(() => db().exec("DELETE FROM AuditLog")).toThrow(/append-only/i);
+    await expect(db().exec("UPDATE AuditLog SET action = 'tampered'")).rejects.toThrow(/append-only/i);
+    await expect(db().exec("DELETE FROM AuditLog")).rejects.toThrow(/append-only/i);
 
-    // Cache reads & invalidation on setting mutation
     await setSetting("hilo.max_skips", 4, "admin-1");
     expect(await getSetting<number>("hilo.max_skips")).toBe(4);
     expect(appCache.stats().entries).toBeGreaterThanOrEqual(1);
     await setSetting("hilo.max_skips", 3, "admin-1");
     expect(await getSetting<number>("hilo.max_skips")).toBe(3);
 
-    expect(() => db().exec("UPDATE SettingVersion SET value = '999'")).toThrow(/append-only/i);
+    await expect(db().exec("UPDATE SettingVersion SET value = '999'")).rejects.toThrow(/append-only/i);
+  });
+
+  it("maintains full schema parity between SQLite (schema.sql) and MySQL 8+ (schema.mysql.sql)", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const sqliteSql = fs.readFileSync(path.resolve(__dirname, "../src/schema.sql"), "utf8");
+    const mysqlSql = fs.readFileSync(path.resolve(__dirname, "../src/schema.mysql.sql"), "utf8");
+
+    const extractTables = (sql: string) =>
+      Array.from(sql.matchAll(/CREATE TABLE IF NOT EXISTS\s+(\w+)/g)).map((m) => m[1]).sort();
+    const extractTriggers = (sql: string) =>
+      Array.from(sql.matchAll(/CREATE TRIGGER(?:\s+IF NOT EXISTS)?\s+(\w+)/g)).map((m) => m[1]).sort();
+
+    expect(extractTables(mysqlSql)).toEqual(extractTables(sqliteSql));
+    expect(extractTriggers(mysqlSql)).toEqual(extractTriggers(sqliteSql));
+    expect(mysqlSql).not.toMatch(/\b(PRAGMA|AUTOINCREMENT|julianday|RAISE\s*\(|ON\s+CONFLICT)\b/i);
+    expect(mysqlSql).toMatch(/ENGINE=InnoDB/);
+    expect(mysqlSql).toMatch(/SIGNAL SQLSTATE '45000'/);
   });
 });

@@ -125,13 +125,10 @@ export function recordAuthFailure(key: string, ip: string, targetLabel: string) 
   cur.count += 1;
   if (cur.count >= 8) {
     cur.lockedUntil = Date.now() + 5 * 60 * 1000;
-    try {
-      db()
-        .prepare("INSERT INTO RiskEvent (id, userId, type, severity, details) VALUES (?, NULL, ?, 'high', ?)")
-        .run(newId(), "AUTH_BRUTE_FORCE", JSON.stringify({ target: targetLabel, ip, attempts: cur.count }));
-    } catch {
-      /* ignore */
-    }
+    db()
+      .prepare("INSERT INTO RiskEvent (id, userId, type, severity, details) VALUES (?, NULL, ?, 'high', ?)")
+      .run(newId(), "AUTH_BRUTE_FORCE", JSON.stringify({ target: targetLabel, ip, attempts: cur.count }))
+      .catch(() => {});
   }
   failedLogins.set(key, cur);
 }

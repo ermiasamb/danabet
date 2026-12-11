@@ -10,22 +10,23 @@
   - `danabet-api`: clustered HTTP API workers (`APP_ROLE=api`).
   - `danabet-worker`: singleton scheduler + Socket.IO + ledger reconciler (`APP_ROLE=worker`).
   - `danabet-web` (`3000`) & `danabet-admin` (`3002`).
-- **Database Hardening (`backend/src/schema.sql`, `backend/src/db.ts`)**:
-  - SQLite WAL mode (`synchronous=NORMAL`, `cache_size=-64000`, `mmap_size=268435456`, `trusted_schema=OFF`).
-  - Composite indexes across Ledger, Deposits, Withdrawals, Bingo, Hi-Lo, Lucky 50, AuditLog, and RiskEvent.
-  - Append-only DB triggers + SHA-256 hash-chained `AuditLog` (`GET /api/v1/admin/audit/verify-chain`).
+- **Dual-Driver Database Hardening (`backend/src/db.ts`, `backend/src/schema.sql`, `backend/src/schema.mysql.sql`)**:
+  - **MySQL 8+ InnoDB** (`DATABASE_URL=mysql://user:pass@host:3306/danabet`): `mysql2/promise` connection pool (`MYSQL_POOL_SIZE`), `AsyncLocalStorage` transaction propagation, `SELECT ... FOR UPDATE` row-level locking on wallets/rounds/sessions, `BIGINT` santim columns, `utf8mb4`, composite indexes, and `SIGNAL SQLSTATE '45000'` append-only triggers. Recommended when running multiple clustered `danabet-api` + `danabet-worker` nodes.
+  - **SQLite WAL** (`DATABASE_URL=file:/var/lib/danabet/danabet.db`): `node:sqlite` (`synchronous=NORMAL`, `cache_size=-64000`, `mmap_size=268435456`, `trusted_schema=OFF`), composite indexes, and append-only triggers. Ideal for single-node deployments and local dev/tests.
+  - Tamper-evident SHA-256 hash-chained `AuditLog` (`GET /api/v1/admin/audit/verify-chain`).
 
 ## Quick Start
 ```bash
 cp deploy/.env.production.example backend/.env
 chmod 600 backend/.env
-# Edit backend/.env with strong 64-char hex secrets
+# Edit backend/.env with strong 64-char hex secrets and DATABASE_URL (mysql://... or file:...)
 
 chmod +x deploy/deploy.sh deploy/backup-db.sh
 ./deploy/deploy.sh --mode=pm2
 ```
 
 ## Scheduled Backups (Cron)
+`deploy/backup-db.sh` automatically selects `mysqldump --single-transaction` for `mysql://` or online `VACUUM INTO` for SQLite `file:` URLs.
 ```cron
 0 */6 * * * /home/user/danabet/deploy/backup-db.sh >> /home/user/danabet/logs/backup.log 2>&1
 ```

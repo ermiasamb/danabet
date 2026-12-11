@@ -8,7 +8,7 @@ import { createRound } from "../src/modules/bingo/bingo.service";
 import { ensureLucky50Rounds } from "../src/modules/pick50/lucky50.service";
 import { ensureUserWallet, postTransaction, COMPANY_BANK, userAccountCode } from "../src/modules/wallet/ledger.service";
 
-export function ensureLucky50Seeded() {
+export async function ensureLucky50Seeded() {
   const luckyTiers = [
     { name: "10 ETB Lucky 50", ticketPrice: 1000 },
     { name: "20 ETB Lucky 50", ticketPrice: 2000 },
@@ -19,7 +19,7 @@ export function ensureLucky50Seeded() {
     { name: "1000 ETB Lucky 50", ticketPrice: 100000 },
   ];
   for (const t of luckyTiers) {
-    db()
+    await db()
       .prepare(
         `INSERT OR IGNORE INTO Lucky50RoomTemplate
          (id, name, ticketPrice, firstBps, secondBps, houseBps, maxCardsPerPlayer, isActive)
@@ -27,17 +27,17 @@ export function ensureLucky50Seeded() {
       )
       .run(newId(), t.name, t.ticketPrice);
   }
-  ensureLucky50Rounds();
+  await ensureLucky50Rounds();
 }
 
-export function ensureOriginalGamesSeeded() {
-  let prov = db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get() as { id: string } | undefined;
+export async function ensureOriginalGamesSeeded() {
+  let prov = await db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get<{ id: string }>();
   if (!prov) {
     const id = newId();
-    db()
+    await db()
       .prepare("INSERT OR IGNORE INTO GameProvider (id, slug, name, adapter) VALUES (?, 'danabet-native', 'Danabet Originals', 'demo')")
       .run(id);
-    prov = db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get() as { id: string } | undefined;
+    prov = await db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get<{ id: string }>();
   }
   if (!prov) return;
 
@@ -48,23 +48,22 @@ export function ensureOriginalGamesSeeded() {
     { slug: "danabet-bingo", name: "75-Ball Room Bingo", category: "bingo", rtp: 85.0, minBet: 1000, maxBet: 20000 },
   ];
   for (const g of catalog) {
-    db()
+    await db()
       .prepare(
         `INSERT OR IGNORE INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet, isActive)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
       )
       .run(newId(), g.slug, g.name, prov.id, g.category, g.rtp, g.minBet, g.maxBet);
   }
-  db()
+  await db()
     .prepare("UPDATE Game SET rtp = 96.46 WHERE slug = 'addis-fortune-slot' AND rtp = 96.0")
     .run();
 }
 
 export async function ensureSeeded() {
-  initDb();
+  await initDb();
   await seedDefaultSettings();
 
-  // Seed RBAC catalog idempotently so existing DBs also get new roles/permissions
   const permsCatalog: Array<[string, string]> = [
     ["*", "Wildcard full platform access (Super Admin)"],
     ["dashboard.view", "View executive KPIs and live operations"],
@@ -88,8 +87,8 @@ export async function ensureSeeded() {
     ["audit.view", "Inspect immutable audit logs and risk events"],
   ];
   for (const [key, desc] of permsCatalog) {
-    db()
-      .prepare("INSERT OR IGNORE INTO Permission (id, key, description) VALUES (?, ?, ?)")
+    await db()
+      .prepare("INSERT OR IGNORE INTO Permission (id, `key`, description) VALUES (?, ?, ?)")
       .run(newId(), key, desc);
   }
 
@@ -127,14 +126,16 @@ export async function ensureSeeded() {
   ];
 
   for (const r of roleDefs) {
-    db().prepare("INSERT OR IGNORE INTO Role (id, name, description) VALUES (?, ?, ?)").run(newId(), r.name, r.desc);
-    const roleRow = db().prepare("SELECT id FROM Role WHERE name = ?").get(r.name) as { id: string };
-    const existingRp = db().prepare("SELECT COUNT(*) AS cnt FROM RolePermission WHERE roleId = ?").get(roleRow.id) as { cnt: number };
-    if (existingRp.cnt === 0) {
+    await db().prepare("INSERT OR IGNORE INTO Role (id, name, description) VALUES (?, ?, ?)").run(newId(), r.name, r.desc);
+    const roleRow = (await db().prepare("SELECT id FROM Role WHERE name = ?").get<{ id: string }>(r.name))!;
+    const existingRp = (await db()
+      .prepare("SELECT COUNT(*) AS cnt FROM RolePermission WHERE roleId = ?")
+      .get<{ cnt: number }>(roleRow.id))!;
+    if (Number(existingRp.cnt) === 0) {
       for (const pKey of r.perms) {
-        const permRow = db().prepare("SELECT id FROM Permission WHERE key = ?").get(pKey) as { id: string } | undefined;
+        const permRow = await db().prepare("SELECT id FROM Permission WHERE `key` = ?").get<{ id: string }>(pKey);
         if (permRow) {
-          db()
+          await db()
             .prepare("INSERT OR IGNORE INTO RolePermission (id, roleId, permissionId) VALUES (?, ?, ?)")
             .run(newId(), roleRow.id, permRow.id);
         }
@@ -142,46 +143,46 @@ export async function ensureSeeded() {
     }
   }
 
-  const existingSuper = db().prepare("SELECT id FROM StaffUser WHERE email = 'superadmin@danabet.et'").get();
+  const existingSuper = await db().prepare("SELECT id FROM StaffUser WHERE email = 'superadmin@danabet.et'").get();
   if (!existingSuper) {
     const superPass = await bcrypt.hash("SuperAdmin123!", 10);
-    db()
+    await db()
       .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'superadmin@danabet.et', ?, 'super_admin', 'active')")
       .run(newId(), superPass);
   }
-  const existingSupport = db().prepare("SELECT id FROM StaffUser WHERE email = 'support@danabet.et'").get();
+  const existingSupport = await db().prepare("SELECT id FROM StaffUser WHERE email = 'support@danabet.et'").get();
   if (!existingSupport) {
     const supPass = await bcrypt.hash("Support123!", 10);
-    db()
+    await db()
       .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'support@danabet.et', ?, 'support', 'active')")
       .run(newId(), supPass);
   }
 
-  ensureLucky50Seeded();
-  ensureOriginalGamesSeeded();
+  await ensureLucky50Seeded();
+  await ensureOriginalGamesSeeded();
 
-  const existingAdmin = db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();
+  const existingAdmin = await db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();
   if (existingAdmin) return;
 
   const adminPass = await bcrypt.hash("Admin123!", 10);
   const agentPass = await bcrypt.hash("Agent123!", 10);
   const playerPass = await bcrypt.hash("Player123!", 10);
 
-  db()
+  await db()
     .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'admin@danabet.et', ?, 'admin', 'active')")
     .run(newId(), adminPass);
 
-  db()
+  await db()
     .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'finance@danabet.et', ?, 'finance', 'active')")
     .run(newId(), adminPass);
 
   const agentStaffId = newId();
-  db()
+  await db()
     .prepare("INSERT INTO StaffUser (id, email, passwordHash, role, status) VALUES (?, 'agent1@danabet.et', ?, 'agent', 'active')")
     .run(agentStaffId, agentPass);
 
   const agentId = newId();
-  db()
+  await db()
     .prepare(
       "INSERT INTO Agent (id, staffUserId, displayName, status, dailyLimit, floatLimit) VALUES (?, ?, 'Addis Bole Agent #1', 'active', 50000000, 100000000)",
     )
@@ -193,7 +194,7 @@ export async function ensureSeeded() {
     ["awash", "0132012345600", "Danabet Awash Desk"],
   ];
   for (const [provider, num, name] of accounts) {
-    db()
+    await db()
       .prepare(
         "INSERT INTO AgentPaymentAccount (id, agentId, provider, accountNumber, accountName, minAmount, maxAmount) VALUES (?, ?, ?, ?, ?, 1000, 5000000)",
       )
@@ -201,14 +202,14 @@ export async function ensureSeeded() {
   }
 
   const playerId = newId();
-  db()
+  await db()
     .prepare(
       "INSERT INTO User (id, phone, passwordHash, language, kycLevel, referralCode, status) VALUES (?, '+251911234567', ?, 'en', 1, 'DANABET1', 'active')",
     )
     .run(playerId, playerPass);
 
   await ensureUserWallet(playerId);
-  db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), playerId);
+  await db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), playerId);
 
   await postTransaction({
     type: "deposit",
@@ -229,7 +230,7 @@ export async function ensureSeeded() {
   ];
   for (const t of tiers) {
     const tplId = newId();
-    db()
+    await db()
       .prepare(
         `INSERT INTO BingoRoomTemplate
          (id, name, ticketPrice, houseBps, minPlayers, maxCardsPerPlayer, lobbyCountdownSec, drawIntervalSec, stages)
@@ -251,10 +252,10 @@ export async function ensureSeeded() {
   }
 
   const mockProvId = newId();
-  db()
+  await db()
     .prepare("INSERT OR IGNORE INTO GameProvider (id, slug, name, adapter) VALUES (?, 'mock-aggregator', 'Mock Aggregator Studio', 'mock_aggregator')")
     .run(mockProvId);
-  db()
+  await db()
     .prepare(
       "INSERT OR IGNORE INTO Game (id, slug, name, providerId, category, rtp, minBet, maxBet) VALUES (?, 'axum-crown-real', 'Axum Crown (Aggregator)', ?, 'slots', 96.2, 500, 100000)",
     )

@@ -20,7 +20,7 @@ export async function sendOtp(phoneRaw: string, purpose: "register" | "login" | 
   const phone = normalizeEthiopianPhone(phoneRaw);
   const code = String(secureInt(100000, 999999));
   const codeHash = sha256Hex(`${phone}:${purpose}:${code}`);
-  db()
+  await db()
     .prepare("INSERT INTO OtpCode (id, phone, codeHash, purpose, expiresAt) VALUES (?, ?, ?, ?, ?)")
     .run(newId(), phone, codeHash, purpose, new Date(Date.now() + 5 * 60 * 1000).toISOString());
   await getSmsDriver().send(phone, `Danabet verification code: ${code} (expires in 5 min)`);
@@ -33,21 +33,19 @@ export async function sendOtp(phoneRaw: string, purpose: "register" | "login" | 
 
 export async function verifyOtp(phoneRaw: string, purpose: string, code: string) {
   const phone = normalizeEthiopianPhone(phoneRaw);
-  const latest = db()
+  const latest = await db()
     .prepare("SELECT * FROM OtpCode WHERE phone = ? AND purpose = ? AND consumed = 0 ORDER BY createdAt DESC LIMIT 1")
-    .get(phone, purpose) as
-    | { id: string; codeHash: string; expiresAt: string; attempts: number }
-    | undefined;
+    .get<{ id: string; codeHash: string; expiresAt: string; attempts: number }>(phone, purpose);
   if (!latest) throw new ApiError(400, "OTP_NOT_FOUND", "No active verification code");
   if (new Date(latest.expiresAt) < new Date()) throw new ApiError(400, "OTP_EXPIRED", "Verification code expired");
   if (latest.attempts >= 5) throw new ApiError(429, "OTP_LOCKED", "Too many OTP attempts");
 
   const expected = sha256Hex(`${phone}:${purpose}:${code}`);
   if (expected !== latest.codeHash) {
-    db().prepare("UPDATE OtpCode SET attempts = attempts + 1 WHERE id = ?").run(latest.id);
+    await db().prepare("UPDATE OtpCode SET attempts = attempts + 1 WHERE id = ?").run(latest.id);
     throw new ApiError(400, "OTP_INVALID", "Incorrect verification code");
   }
-  db().prepare("UPDATE OtpCode SET consumed = 1 WHERE id = ?").run(latest.id);
+  await db().prepare("UPDATE OtpCode SET consumed = 1 WHERE id = ?").run(latest.id);
   return true;
 }
 
@@ -63,7 +61,7 @@ export async function registerPlayer(input: {
     throw new ApiError(400, "AGE_CONFIRMATION_REQUIRED", "You must confirm you are 18+ to register");
   }
   const phone = normalizeEthiopianPhone(input.phone);
-  const existing = db().prepare("SELECT id FROM User WHERE phone = ?").get(phone);
+  const existing = await db().prepare("SELECT id FROM User WHERE phone = ?").get(phone);
   if (existing) throw new ApiError(409, "PHONE_TAKEN", "Phone number already registered");
 
   const passwordHash = await bcrypt.hash(input.password, 10);
@@ -71,7 +69,7 @@ export async function registerPlayer(input: {
   const id = newId();
   const language = input.language ?? "en";
 
-  db()
+  await db()
     .prepare(
       `INSERT INTO User (id, phone, passwordHash, language, referralCode, status)
        VALUES (?, ?, ?, ?, ?, 'active')`,
@@ -79,7 +77,7 @@ export async function registerPlayer(input: {
     .run(id, phone, passwordHash, language, refCode);
 
   await ensureUserWallet(id);
-  db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), id);
+  await db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), id);
 
   const payload = { sub: id, kind: "user" as const, role: "player", phone };
   return {
@@ -91,22 +89,28 @@ export async function registerPlayer(input: {
 
 export async function loginPlayer(phoneRaw: string, password: string) {
   const phone = normalizeEthiopianPhone(phoneRaw);
-  const user = db().prepare("SELECT * FROM User WHERE phone = ?").get(phone) as
-    | { id: string; phone: string; passwordHash: string; status: string; kycLevel: number; language: string; referralCode: string }
-    | undefined;
+  const user = await db().prepare("SELECT * FROM User WHERE phone = ?").get<{
+    id: string;
+    phone: string;
+    passwordHash: string;
+    status: string;
+    kycLevel: number;
+    language: string;
+    referralCode: string;
+  }>(phone);
   if (!user) throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid phone or password");
   if (user.status === "suspended") throw new ApiError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
   if (user.status === "self_excluded") throw new ApiError(403, "SELF_EXCLUDED", "Account is self-excluded");
 
-  const activeExcl = db()
+  const activeExcl = await db()
     .prepare("SELECT until FROM SelfExclusion WHERE userId = ? AND until > ? LIMIT 1")
-    .get(user.id, nowIso()) as { until: string } | undefined;
+    .get<{ until: string }>(user.id, nowIso());
   if (activeExcl) throw new ApiError(403, "SELF_EXCLUDED", `Self-excluded until ${activeExcl.until}`);
 
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid phone or password");
 
-  db().prepare("UPDATE User SET lastLoginAt = ?, updatedAt = ? WHERE id = ?").run(nowIso(), nowIso(), user.id);
+  await db().prepare("UPDATE User SET lastLoginAt = ?, updatedAt = ? WHERE id = ?").run(nowIso(), nowIso(), user.id);
   const payload = { sub: user.id, kind: "user" as const, role: "player", phone: user.phone };
   return {
     user: { id: user.id, phone: user.phone, language: user.language, kycLevel: user.kycLevel, referralCode: user.referralCode },
@@ -116,11 +120,18 @@ export async function loginPlayer(phoneRaw: string, password: string) {
 }
 
 export async function loginStaff(email: string, password: string, totpCode?: string, clientIp?: string) {
-  const staff = db()
+  const staff = await db()
     .prepare("SELECT * FROM StaffUser WHERE email = ?")
-    .get(email.toLowerCase().trim()) as
-    | { id: string; email: string; passwordHash: string; role: string; status: string; totpSecret: string | null; totpEnabled: number; ipAllowlist: string | null }
-    | undefined;
+    .get<{
+      id: string;
+      email: string;
+      passwordHash: string;
+      role: string;
+      status: string;
+      totpSecret: string | null;
+      totpEnabled: number;
+      ipAllowlist: string | null;
+    }>(email.toLowerCase().trim());
   if (!staff || staff.status !== "active") throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid staff credentials");
   if (staff.ipAllowlist && staff.ipAllowlist.trim() && clientIp) {
     const allowed = staff.ipAllowlist.split(",").map((s) => s.trim()).filter(Boolean);
@@ -138,8 +149,8 @@ export async function loginStaff(email: string, password: string, totpCode?: str
     }
   }
 
-  const agent = db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get(staff.id) as { id: string } | undefined;
-  db().prepare("UPDATE StaffUser SET lastLoginAt = ?, updatedAt = ? WHERE id = ?").run(nowIso(), nowIso(), staff.id);
+  const agent = await db().prepare("SELECT id FROM Agent WHERE staffUserId = ?").get<{ id: string }>(staff.id);
+  await db().prepare("UPDATE StaffUser SET lastLoginAt = ?, updatedAt = ? WHERE id = ?").run(nowIso(), nowIso(), staff.id);
 
   const payload = { sub: staff.id, kind: "staff" as const, role: staff.role, email: staff.email };
   return {
@@ -149,7 +160,7 @@ export async function loginStaff(email: string, password: string, totpCode?: str
       role: staff.role,
       totpEnabled: Boolean(staff.totpEnabled),
       agentId: agent?.id ?? null,
-      permissions: getRolePermissions(staff.role),
+      permissions: await getRolePermissions(staff.role),
     },
     accessToken: signAccessToken(payload),
     refreshToken: signRefreshToken(payload),
@@ -157,22 +168,20 @@ export async function loginStaff(email: string, password: string, totpCode?: str
 }
 
 export async function setupStaffTotp(staffId: string) {
-  const staff = db().prepare("SELECT email FROM StaffUser WHERE id = ?").get(staffId) as { email: string } | undefined;
+  const staff = await db().prepare("SELECT email FROM StaffUser WHERE id = ?").get<{ email: string }>(staffId);
   if (!staff) throw new ApiError(404, "STAFF_NOT_FOUND", "Staff not found");
   const secret = authenticator.generateSecret();
   const otpauthUrl = authenticator.keyuri(staff.email, "Danabet", secret);
-  db().prepare("UPDATE StaffUser SET totpSecret = ? WHERE id = ?").run(secret, staffId);
+  await db().prepare("UPDATE StaffUser SET totpSecret = ? WHERE id = ?").run(secret, staffId);
   return { secret, otpauthUrl };
 }
 
 export async function enableStaffTotp(staffId: string, code: string) {
-  const staff = db().prepare("SELECT totpSecret FROM StaffUser WHERE id = ?").get(staffId) as
-    | { totpSecret: string | null }
-    | undefined;
+  const staff = await db().prepare("SELECT totpSecret FROM StaffUser WHERE id = ?").get<{ totpSecret: string | null }>(staffId);
   if (!staff?.totpSecret) throw new ApiError(400, "TOTP_NOT_INITIALIZED", "Setup 2FA first");
   if (!authenticator.verify({ token: code, secret: staff.totpSecret })) {
     throw new ApiError(400, "TOTP_INVALID", "Invalid verification code");
   }
-  db().prepare("UPDATE StaffUser SET totpEnabled = 1 WHERE id = ?").run(staffId);
+  await db().prepare("UPDATE StaffUser SET totpEnabled = 1 WHERE id = ?").run(staffId);
   return { enabled: true };
 }

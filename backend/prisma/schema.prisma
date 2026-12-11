@@ -1,7 +1,8 @@
-// Danabet — Prisma schema
-// Provider: sqlite for zero-config local dev (no MySQL needed).
-// Production: switch datasource to mysql, change Int money columns to BigInt,
-// add monthly partitions on ledger_entries / audit_logs. See docs/decisions.md.
+// Danabet — Canonical Data Model Reference (Prisma)
+// Runtime DDL & dual-driver support:
+//   - SQLite (`DATABASE_URL=file:...` or `:memory:`): backend/src/schema.sql via node:sqlite
+//   - MySQL 8+ (`DATABASE_URL=mysql://...`): backend/src/schema.mysql.sql via mysql2/promise pool
+// Note: Production money columns use BIGINT (santim) in schema.mysql.sql and INTEGER (64-bit signed) in SQLite.
 generator client {
   provider = "prisma-client-js"
 }
@@ -443,19 +444,91 @@ model BingoRound {
 }
 
 model BingoCard {
-  id        String     @id @default(cuid())
-  roundId   String
-  round     BingoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User       @relation(fields: [userId], references: [id])
-  numbers   String // JSON 5x5 grid, center null = FREE
-  isWinner  Boolean    @default(false)
+  id           String     @id @default(cuid())
+  roundId      String
+  round        BingoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User       @relation(fields: [userId], references: [id])
+  cardNumber   Int?
+  numbers      String // JSON 5x5 grid, center null = FREE
+  isWinner     Boolean    @default(false)
   winningStage String?
-  createdAt DateTime   @default(now())
+  createdAt    DateTime   @default(now())
 
   winners BingoWinner[]
 
   @@index([roundId, userId])
+}
+
+model HiLoSession {
+  id            String   @id @default(cuid())
+  userId        String?
+  mode          String   @default("demo") // demo | real
+  betAmount     Int
+  currentRank   Int
+  currentSuit   String
+  stepIndex     Int      @default(0)
+  skipsUsed     Int      @default(0)
+  multiplierBps Int      @default(10000)
+  serverSeedHash String
+  serverSeed    String
+  history       String
+  status        String   @default("active") // active | cashed_out | lost
+  payoutAmount  Int      @default(0)
+  createdAt     DateTime @default(now())
+  settledAt     DateTime?
+
+  @@index([userId, status])
+  @@index([mode, status])
+}
+
+model Lucky50RoomTemplate {
+  id                String   @id @default(cuid())
+  name              String
+  ticketPrice       Int
+  firstBps          Int      @default(6000)
+  secondBps         Int      @default(2000)
+  houseBps          Int      @default(2000)
+  maxCardsPerPlayer Int      @default(50)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+
+  rounds Lucky50Round[]
+}
+
+model Lucky50Round {
+  id             String              @id @default(cuid())
+  templateId     String
+  template       Lucky50RoomTemplate @relation(fields: [templateId], references: [id])
+  status         String              @default("lobby") // lobby | drawing | settled
+  serverSeedHash String
+  serverSeed     String?
+  firstNumber    Int?
+  secondNumber   Int?
+  pool           Int                 @default(0)
+  soldCount      Int                 @default(0)
+  drawStartedAt  DateTime?
+  settledAt      DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  tickets Lucky50Ticket[]
+
+  @@index([templateId, status])
+}
+
+model Lucky50Ticket {
+  id         String       @id @default(cuid())
+  roundId    String
+  round      Lucky50Round @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId     String
+  cardNumber Int
+  rank       Int          @default(0)
+  prize      Int          @default(0)
+  createdAt  DateTime     @default(now())
+
+  @@unique([roundId, cardNumber])
+  @@index([userId, createdAt])
 }
 
 model BingoDraw {
@@ -523,22 +596,25 @@ model PromoCode {
 // ---------- Audit, Risk, Settings, Notifications ----------
 
 model AuditLog {
-  id        String   @id @default(cuid())
-  actorType String // user | staff | system
-  actorId   String?
-  action    String
+  id         String   @id @default(cuid())
+  actorType  String // user | staff | system
+  actorId    String?
+  action     String
   entityType String?
-  entityId  String?
-  before    String? // JSON
-  after     String? // JSON
-  ip        String?
-  userAgent String?
-  requestId String?
-  createdAt DateTime @default(now())
+  entityId   String?
+  before     String? // JSON
+  after      String? // JSON
+  ip         String?
+  userAgent  String?
+  requestId  String?
+  prevHash   String?
+  entryHash  String?
+  createdAt  DateTime @default(now())
 
   @@index([actorId, createdAt])
   @@index([entityType, entityId])
   @@index([action, createdAt])
+  @@index([entryHash])
 }
 
 model RiskEvent {

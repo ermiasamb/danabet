@@ -1,4 +1,4 @@
-import { db, newId, nowIso, tx } from "../../db";
+import { db, forUpdate, newId, nowIso, tx, type DbConn } from "../../db";
 import { ApiError } from "../../utils/http";
 import { assertSantim } from "../../utils/money";
 
@@ -43,28 +43,26 @@ export const HOUSE_REVENUE = "HOUSE_REVENUE";
 export const COMPANY_BANK = "COMPANY_BANK";
 export const BONUS_LIABILITY = "BONUS_LIABILITY";
 
-function ensureAccount(code: string, type: string, name: string): { id: string; code: string } {
-  const existing = db().prepare("SELECT id, code FROM LedgerAccount WHERE code = ?").get(code) as
-    | { id: string; code: string }
-    | undefined;
+async function ensureAccount(conn: DbConn, code: string, type: string, name: string): Promise<{ id: string; code: string }> {
+  const existing = await conn.prepare("SELECT id, code FROM LedgerAccount WHERE code = ?").get<{ id: string; code: string }>(code);
   if (existing) return existing;
   const id = newId();
-  db()
+  await conn
     .prepare("INSERT OR IGNORE INTO LedgerAccount (id, code, type, name) VALUES (?, ?, ?, ?)")
     .run(id, code, type, name);
-  return db().prepare("SELECT id, code FROM LedgerAccount WHERE code = ?").get(code) as { id: string; code: string };
+  return (await conn.prepare("SELECT id, code FROM LedgerAccount WHERE code = ?").get<{ id: string; code: string }>(code))!;
 }
 
 export async function ensureUserWallet(userId: string): Promise<WalletRow> {
   const conn = db();
-  const existing = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+  const existing = await conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId);
   if (!existing) {
-    conn
+    await conn
       .prepare("INSERT OR IGNORE INTO Wallet (id, userId, currency, balance, lockedBalance, version) VALUES (?, ?, 'ETB', 0, 0, 0)")
       .run(newId(), userId);
   }
-  ensureAccount(userAccountCode(userId), "user", `User ${userId}`);
-  return conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as unknown as WalletRow;
+  await ensureAccount(conn, userAccountCode(userId), "user", `User ${userId}`);
+  return (await conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId))!;
 }
 
 export async function getWallet(userId: string): Promise<WalletRow> {
@@ -95,29 +93,31 @@ export async function postTransaction(input: PostTransactionInput) {
     }
   }
 
-  return tx((conn) => {
-    const dup = conn.prepare("SELECT * FROM LedgerTransaction WHERE idempotencyKey = ?").get(input.idempotencyKey) as
-      | { id: string; type: string; idempotencyKey: string }
-      | undefined;
+  return tx(async (conn) => {
+    const dup = await conn
+      .prepare("SELECT * FROM LedgerTransaction WHERE idempotencyKey = ?")
+      .get<{ id: string; type: string; idempotencyKey: string }>(input.idempotencyKey);
     if (dup) {
-      const entries = conn.prepare("SELECT * FROM LedgerEntry WHERE transactionId = ?").all(dup.id);
+      const entries = await conn.prepare("SELECT * FROM LedgerEntry WHERE transactionId = ?").all(dup.id);
       return { ...dup, entries };
     }
 
     if (input.unlockBeforeDebit) {
-      const w = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(input.unlockBeforeDebit.userId) as WalletRow | undefined;
+      const w = await conn
+        .prepare(forUpdate("SELECT * FROM Wallet WHERE userId = ?"))
+        .get<WalletRow>(input.unlockBeforeDebit.userId);
       if (!w) throw new ApiError(404, "WALLET_NOT_FOUND", "Wallet not found");
       if (w.lockedBalance < input.unlockBeforeDebit.amount) {
         throw new ApiError(400, "LOCK_MISMATCH", "Locked balance mismatch");
       }
-      conn
+      await conn
         .prepare("UPDATE Wallet SET lockedBalance = lockedBalance - ?, version = version + 1, updatedAt = ? WHERE userId = ?")
         .run(input.unlockBeforeDebit.amount, nowIso(), input.unlockBeforeDebit.userId);
     }
 
-    ensureAccount(HOUSE_REVENUE, "house", "House Revenue");
-    ensureAccount(COMPANY_BANK, "company", "Company Bank");
-    ensureAccount(BONUS_LIABILITY, "bonus", "Bonus Liability");
+    await ensureAccount(conn, HOUSE_REVENUE, "house", "House Revenue");
+    await ensureAccount(conn, COMPANY_BANK, "company", "Company Bank");
+    await ensureAccount(conn, BONUS_LIABILITY, "bonus", "Bonus Liability");
     for (const e of input.entries) {
       const type = e.accountCode.startsWith("USER:")
         ? "user"
@@ -126,11 +126,11 @@ export async function postTransaction(input: PostTransactionInput) {
           : e.accountCode.startsWith("ROUND_POOL:")
             ? "pool"
             : "house";
-      ensureAccount(e.accountCode, type, e.accountCode);
+      await ensureAccount(conn, e.accountCode, type, e.accountCode);
     }
 
     const txId = newId();
-    conn
+    await conn
       .prepare(
         `INSERT INTO LedgerTransaction (id, type, referenceType, referenceId, idempotencyKey, metadata, createdBy)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -146,22 +146,22 @@ export async function postTransaction(input: PostTransactionInput) {
       );
 
     for (const entry of input.entries) {
-      const account = conn.prepare("SELECT id FROM LedgerAccount WHERE code = ?").get(entry.accountCode) as { id: string };
-      const agg = conn
+      const account = (await conn.prepare("SELECT id FROM LedgerAccount WHERE code = ?").get<{ id: string }>(entry.accountCode))!;
+      const agg = (await conn
         .prepare(
           `SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS bal
            FROM LedgerEntry WHERE accountId = ?`,
         )
-        .get(account.id) as { bal: number };
+        .get<{ bal: number }>(account.id))!;
 
       const delta = entry.direction === "CREDIT" ? entry.amount : -entry.amount;
-      const balanceAfter = agg.bal + delta;
+      const balanceAfter = Number(agg.bal) + delta;
 
       if (entry.accountCode.startsWith("USER:") && balanceAfter < 0) {
         throw new ApiError(400, "INSUFFICIENT_FUNDS", "Insufficient funds");
       }
 
-      conn
+      await conn
         .prepare(
           `INSERT INTO LedgerEntry (id, transactionId, accountId, direction, amount, balanceAfter)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -170,20 +170,20 @@ export async function postTransaction(input: PostTransactionInput) {
 
       if (entry.accountCode.startsWith("USER:")) {
         const userId = entry.accountCode.slice("USER:".length);
-        const wallet = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+        const wallet = await conn.prepare(forUpdate("SELECT * FROM Wallet WHERE userId = ?")).get<WalletRow>(userId);
         if (!wallet) throw new ApiError(404, "WALLET_NOT_FOUND", "Wallet not found");
-        const newBalance = wallet.balance + delta;
-        if (newBalance < 0 || newBalance < wallet.lockedBalance) {
+        const newBalance = Number(wallet.balance) + delta;
+        if (newBalance < 0 || newBalance < Number(wallet.lockedBalance)) {
           throw new ApiError(400, "INSUFFICIENT_FUNDS", "Insufficient spendable funds");
         }
-        conn
+        await conn
           .prepare("UPDATE Wallet SET balance = ?, version = version + 1, updatedAt = ? WHERE userId = ?")
           .run(newBalance, nowIso(), userId);
       }
     }
 
-    const created = conn.prepare("SELECT * FROM LedgerTransaction WHERE id = ?").get(txId) as Record<string, unknown>;
-    const entries = conn.prepare("SELECT * FROM LedgerEntry WHERE transactionId = ?").all(txId);
+    const created = (await conn.prepare("SELECT * FROM LedgerTransaction WHERE id = ?").get<Record<string, unknown>>(txId))!;
+    const entries = await conn.prepare("SELECT * FROM LedgerEntry WHERE transactionId = ?").all(txId);
     return { ...created, entries };
   });
 }
@@ -191,67 +191,68 @@ export async function postTransaction(input: PostTransactionInput) {
 export async function lockFunds(userId: string, amount: number) {
   assertSantim(amount, "amount");
   if (amount <= 0) throw new ApiError(400, "INVALID_AMOUNT", "Amount must be positive");
-  return tx((conn) => {
-    const w = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+  return tx(async (conn) => {
+    const w = await conn.prepare(forUpdate("SELECT * FROM Wallet WHERE userId = ?")).get<WalletRow>(userId);
     if (!w) throw new ApiError(404, "WALLET_NOT_FOUND", "Wallet not found");
     if (w.balance - w.lockedBalance < amount) {
       throw new ApiError(400, "INSUFFICIENT_FUNDS", "Insufficient spendable funds");
     }
-    conn
+    await conn
       .prepare("UPDATE Wallet SET lockedBalance = lockedBalance + ?, version = version + 1, updatedAt = ? WHERE userId = ?")
       .run(amount, nowIso(), userId);
-    return conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as unknown as WalletRow;
+    return (await conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId))!;
   });
 }
 
 export async function releaseLock(userId: string, amount: number) {
-  return tx((conn) => {
-    const w = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+  return tx(async (conn) => {
+    const w = await conn.prepare(forUpdate("SELECT * FROM Wallet WHERE userId = ?")).get<WalletRow>(userId);
     if (!w) throw new ApiError(404, "WALLET_NOT_FOUND", "Wallet not found");
     if (w.lockedBalance < amount) throw new ApiError(400, "LOCK_MISMATCH", "Locked balance mismatch");
-    conn
+    await conn
       .prepare("UPDATE Wallet SET lockedBalance = lockedBalance - ?, version = version + 1, updatedAt = ? WHERE userId = ?")
       .run(amount, nowIso(), userId);
-    return conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as unknown as WalletRow;
+    return (await conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId))!;
   });
 }
 
 export async function consumeLock(userId: string, amount: number) {
-  return tx((conn) => {
-    const w = conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+  return tx(async (conn) => {
+    const w = await conn.prepare(forUpdate("SELECT * FROM Wallet WHERE userId = ?")).get<WalletRow>(userId);
     if (!w) throw new ApiError(404, "WALLET_NOT_FOUND", "Wallet not found");
     if (w.lockedBalance < amount || w.balance < amount) {
       throw new ApiError(400, "LOCK_MISMATCH", "Locked balance mismatch");
     }
-    conn
+    await conn
       .prepare(
         "UPDATE Wallet SET balance = balance - ?, lockedBalance = lockedBalance - ?, version = version + 1, updatedAt = ? WHERE userId = ?",
       )
       .run(amount, amount, nowIso(), userId);
-    return conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as unknown as WalletRow;
+    return (await conn.prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId))!;
   });
 }
 
 export async function verifyZeroSum() {
-  const row = db()
+  const row = (await db()
     .prepare(
       `SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS total,
               (SELECT COUNT(*) FROM LedgerAccount) AS accounts
        FROM LedgerEntry`,
     )
-    .get() as { total: number; accounts: number };
-  return { total: row.total, balanced: row.total === 0, accounts: row.accounts };
+    .get<{ total: number; accounts: number }>())!;
+  return { total: Number(row.total), balanced: Number(row.total) === 0, accounts: Number(row.accounts) };
 }
 
 export async function verifyWalletDrift(userId: string) {
-  const wallet = db().prepare("SELECT * FROM Wallet WHERE userId = ?").get(userId) as WalletRow | undefined;
+  const wallet = await db().prepare("SELECT * FROM Wallet WHERE userId = ?").get<WalletRow>(userId);
   if (!wallet) return { drift: 0, ok: true };
-  const account = db().prepare("SELECT id FROM LedgerAccount WHERE code = ?").get(userAccountCode(userId)) as
-    | { id: string }
-    | undefined;
+  const account = await db()
+    .prepare("SELECT id FROM LedgerAccount WHERE code = ?")
+    .get<{ id: string }>(userAccountCode(userId));
   if (!account) return { projected: 0, cached: wallet.balance, drift: wallet.balance, ok: wallet.balance === 0 };
-  const agg = db()
+  const agg = (await db()
     .prepare("SELECT COALESCE(SUM(CASE WHEN direction='CREDIT' THEN amount ELSE -amount END), 0) AS bal FROM LedgerEntry WHERE accountId = ?")
-    .get(account.id) as { bal: number };
-  return { projected: agg.bal, cached: wallet.balance, drift: wallet.balance - agg.bal, ok: wallet.balance === agg.bal };
+    .get<{ bal: number }>(account.id))!;
+  const bal = Number(agg.bal);
+  return { projected: bal, cached: wallet.balance, drift: wallet.balance - bal, ok: wallet.balance === bal };
 }

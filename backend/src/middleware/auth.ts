@@ -99,17 +99,17 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
   player: [],
 };
 
-export function getRolePermissions(roleName: string): string[] {
+export async function getRolePermissions(roleName: string): Promise<string[]> {
   if (roleName === "super_admin") return ["*"];
   try {
-    const rows = db()
+    const rows = await db()
       .prepare(
-        `SELECT p.key FROM Role r
+        `SELECT p.\`key\` AS \`key\` FROM Role r
          JOIN RolePermission rp ON rp.roleId = r.id
          JOIN Permission p ON p.id = rp.permissionId
          WHERE r.name = ?`,
       )
-      .all(roleName) as Array<{ key: string }>;
+      .all<{ key: string }>(roleName);
     if (rows.length > 0) return rows.map((r) => r.key);
   } catch {
     /* fallback before schema seeded */
@@ -118,13 +118,17 @@ export function getRolePermissions(roleName: string): string[] {
 }
 
 export function requirePermission(permission: string) {
-  return (req: Request, _res: Response, next: NextFunction) => {
-    if (!req.auth) throw new ApiError(401, "UNAUTHORIZED", "Missing access token");
-    const perms = getRolePermissions(req.auth.role);
-    if (!perms.includes("*") && !perms.includes(permission)) {
-      throw new ApiError(403, "FORBIDDEN", `Missing permission: ${permission}`);
+  return async (req: Request, _res: Response, next: NextFunction) => {
+    try {
+      if (!req.auth) throw new ApiError(401, "UNAUTHORIZED", "Missing access token");
+      const perms = await getRolePermissions(req.auth.role);
+      if (!perms.includes("*") && !perms.includes(permission)) {
+        throw new ApiError(403, "FORBIDDEN", `Missing permission: ${permission}`);
+      }
+      next();
+    } catch (err) {
+      next(err);
     }
-    next();
   };
 }
 

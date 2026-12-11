@@ -1,4 +1,4 @@
-import { db, newId, nowIso } from "../../db";
+import { db, dbDriver, newId, nowIso } from "../../db";
 import { appCache } from "../../utils/cache";
 
 export const DEFAULT_SETTINGS: Record<string, unknown> = {
@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: Record<string, unknown> = {
 export async function getSetting<T = unknown>(key: string): Promise<T> {
   const cached = appCache.get<T>(`settings:key:${key}`);
   if (cached) return cached.value;
-  const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
+  const row = await db().prepare("SELECT value FROM Setting WHERE `key` = ?").get<{ value: string }>(key);
   const val = row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
   appCache.set(`settings:key:${key}`, val, 15_000);
   return val;
@@ -48,7 +48,7 @@ export async function getSetting<T = unknown>(key: string): Promise<T> {
 export async function getAllSettings(): Promise<Record<string, unknown>> {
   const cached = appCache.get<Record<string, unknown>>("settings:all");
   if (cached) return cached.value;
-  const rows = db().prepare("SELECT key, value FROM Setting").all() as { key: string; value: string }[];
+  const rows = await db().prepare("SELECT `key`, value FROM Setting").all<{ key: string; value: string }>();
   const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) out[r.key] = JSON.parse(r.value);
   appCache.set("settings:all", out, 15_000);
@@ -57,14 +57,23 @@ export async function getAllSettings(): Promise<Record<string, unknown>> {
 
 export async function setSetting(key: string, value: unknown, actorId?: string) {
   const serialized = JSON.stringify(value);
-  db()
-    .prepare(
-      `INSERT INTO Setting (key, value, updatedAt) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt`,
-    )
-    .run(key, serialized, nowIso());
-  db()
-    .prepare("INSERT INTO SettingVersion (id, key, value, createdBy) VALUES (?, ?, ?, ?)")
+  if (dbDriver() === "mysql") {
+    await db()
+      .prepare(
+        `INSERT INTO Setting (\`key\`, value, updatedAt) VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE value = VALUES(value), updatedAt = VALUES(updatedAt)`,
+      )
+      .run(key, serialized, nowIso());
+  } else {
+    await db()
+      .prepare(
+        `INSERT INTO Setting (\`key\`, value, updatedAt) VALUES (?, ?, ?)
+         ON CONFLICT(\`key\`) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt`,
+      )
+      .run(key, serialized, nowIso());
+  }
+  await db()
+    .prepare("INSERT INTO SettingVersion (id, `key`, value, createdBy) VALUES (?, ?, ?, ?)")
     .run(newId(), key, serialized, actorId ?? null);
   appCache.invalidatePrefix("settings:");
   appCache.invalidatePrefix("public:");
@@ -73,8 +82,8 @@ export async function setSetting(key: string, value: unknown, actorId?: string) 
 
 export async function seedDefaultSettings() {
   for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
-    db()
-      .prepare("INSERT OR IGNORE INTO Setting (key, value) VALUES (?, ?)")
+    await db()
+      .prepare("INSERT OR IGNORE INTO Setting (`key`, value) VALUES (?, ?)")
       .run(key, JSON.stringify(value));
   }
 }

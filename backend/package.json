@@ -6,7 +6,7 @@
   "main": "dist/src/main.js",
   "scripts": {
     "dev": "tsx watch src/main.ts",
-    "build": "tsc && cp src/schema.sql dist/src/schema.sql",
+    "build": "tsc && cp src/schema.sql src/schema.mysql.sql dist/src/",
     "start": "node dist/src/main.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
@@ -30,6 +30,7 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
+    "mysql2": "^3.26.6",
     "otplib": "^12.0.1",
     "socket.io": "^4.8.1",
     "zod": "^3.23.8"

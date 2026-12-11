@@ -15,18 +15,18 @@ import {
 export async function getEffectiveCommissionBps(agentId: string | null, operation: "deposit" | "withdrawal"): Promise<number> {
   const now = nowIso();
   if (agentId) {
-    const agentRule = db()
+    const agentRule = await db()
       .prepare(
         "SELECT rateBps FROM CommissionRule WHERE scope='agent' AND agentId=? AND operation=? AND effectiveFrom <= ? ORDER BY effectiveFrom DESC LIMIT 1",
       )
-      .get(agentId, operation, now) as { rateBps: number } | undefined;
+      .get<{ rateBps: number }>(agentId, operation, now);
     if (agentRule) return agentRule.rateBps;
   }
-  const globalRule = db()
+  const globalRule = await db()
     .prepare(
       "SELECT rateBps FROM CommissionRule WHERE scope='global' AND operation=? AND effectiveFrom <= ? ORDER BY effectiveFrom DESC LIMIT 1",
     )
-    .get(operation, now) as { rateBps: number } | undefined;
+    .get<{ rateBps: number }>(operation, now);
   if (globalRule) return globalRule.rateBps;
 
   return getSetting<number>(
@@ -35,7 +35,7 @@ export async function getEffectiveCommissionBps(agentId: string | null, operatio
 }
 
 export async function pickAgentForDeposit(provider: string, amountSantim: number) {
-  const rows = db()
+  const rows = await db()
     .prepare(
       `SELECT apa.*, a.displayName, a.dailyLimit, a.floatLimit, a.currentUnsettledAmount
        FROM AgentPaymentAccount apa
@@ -43,26 +43,26 @@ export async function pickAgentForDeposit(provider: string, amountSantim: number
        WHERE apa.provider = ? AND apa.status = 'active' AND a.status = 'active'
          AND apa.minAmount <= ? AND apa.maxAmount >= ?`,
     )
-    .all(provider, amountSantim, amountSantim) as Array<{
-    id: string;
-    agentId: string;
-    provider: string;
-    accountNumber: string;
-    accountName: string;
-    dailyReceivedTotal: number;
-    dailyLimit: number;
-    floatLimit: number;
-    currentUnsettledAmount: number;
-    displayName: string;
-  }>;
+    .all<{
+      id: string;
+      agentId: string;
+      provider: string;
+      accountNumber: string;
+      accountName: string;
+      dailyReceivedTotal: number;
+      dailyLimit: number;
+      floatLimit: number;
+      currentUnsettledAmount: number;
+      displayName: string;
+    }>(provider, amountSantim, amountSantim);
 
   const eligible = rows.filter(
     (a) =>
-      a.currentUnsettledAmount + amountSantim <= a.floatLimit &&
-      a.dailyReceivedTotal + amountSantim <= a.dailyLimit,
+      Number(a.currentUnsettledAmount) + amountSantim <= Number(a.floatLimit) &&
+      Number(a.dailyReceivedTotal) + amountSantim <= Number(a.dailyLimit),
   );
   if (eligible.length === 0) return null;
-  eligible.sort((a, b) => a.currentUnsettledAmount - b.currentUnsettledAmount);
+  eligible.sort((a, b) => Number(a.currentUnsettledAmount) - Number(b.currentUnsettledAmount));
   return eligible[0];
 }
 
@@ -77,13 +77,13 @@ export async function createDepositRequest(userId: string, provider: string, cla
   const dailyLimit = await getSetting<number>("compliance.daily_deposit_limit_santim");
   const todayStart = new Date();
   todayStart.setUTCHours(0, 0, 0, 0);
-  const sumRow = db()
+  const sumRow = (await db()
     .prepare(
       `SELECT COALESCE(SUM(claimedAmount), 0) AS total FROM DepositRequest
        WHERE userId = ? AND status IN ('confirmed', 'awaiting_verification') AND createdAt >= ?`,
     )
-    .get(userId, todayStart.toISOString()) as { total: number };
-  if (sumRow.total + claimedAmount > dailyLimit) {
+    .get<{ total: number }>(userId, todayStart.toISOString()))!;
+  if (Number(sumRow.total) + claimedAmount > dailyLimit) {
     throw new ApiError(400, "DAILY_DEPOSIT_LIMIT", "Daily deposit limit exceeded");
   }
 
@@ -100,7 +100,7 @@ export async function createDepositRequest(userId: string, provider: string, cla
   const expiresAt = new Date(Date.now() + expiryMin * 60 * 1000).toISOString();
   const slaDeadline = new Date(Date.now() + slaMin * 60 * 1000).toISOString();
 
-  db()
+  await db()
     .prepare(
       `INSERT INTO DepositRequest
        (id, userId, agentId, paymentAccountId, claimedAmount, status, paymentRefCode, commissionBps, expiresAt, slaDeadline)
@@ -108,7 +108,7 @@ export async function createDepositRequest(userId: string, provider: string, cla
     )
     .run(id, userId, account.agentId, account.id, claimedAmount, paymentRefCode, commissionBps, expiresAt, slaDeadline);
 
-  const dep = db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get(id) as {
+  const dep = (await db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get<{
     id: string;
     userId: string;
     agentId: string;
@@ -119,7 +119,7 @@ export async function createDepositRequest(userId: string, provider: string, cla
     commissionBps: number;
     expiresAt: string;
     slaDeadline: string;
-  };
+  }>(id))!;
   return {
     ...dep,
     paymentAccount: {
@@ -133,32 +133,35 @@ export async function createDepositRequest(userId: string, provider: string, cla
 }
 
 export async function submitDepositProof(depositId: string, userId: string, bankReference: string, receiptStorageKey?: string) {
-  const dep = db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get(depositId) as
-    | { id: string; userId: string; status: string; expiresAt: string }
-    | undefined;
+  const dep = await db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get<{
+    id: string;
+    userId: string;
+    status: string;
+    expiresAt: string;
+  }>(depositId);
   if (!dep || dep.userId !== userId) throw new ApiError(404, "DEPOSIT_NOT_FOUND", "Deposit request not found");
   if (dep.status !== "awaiting_payment") {
     throw new ApiError(400, "INVALID_STATUS", "Deposit is no longer awaiting payment");
   }
   if (new Date(dep.expiresAt) < new Date()) {
-    db().prepare("UPDATE DepositRequest SET status = 'expired', updatedAt = ? WHERE id = ?").run(nowIso(), depositId);
+    await db().prepare("UPDATE DepositRequest SET status = 'expired', updatedAt = ? WHERE id = ?").run(nowIso(), depositId);
     throw new ApiError(400, "DEPOSIT_EXPIRED", "Deposit request expired");
   }
 
   const refTrim = bankReference.trim();
-  const dup = db()
+  const dup = await db()
     .prepare(
       `SELECT id FROM DepositRequest WHERE id != ? AND bankReference = ? AND status IN ('awaiting_verification', 'confirmed') LIMIT 1`,
     )
-    .get(depositId, refTrim) as { id: string } | undefined;
+    .get<{ id: string }>(depositId, refTrim);
   if (dup) {
-    db()
+    await db()
       .prepare("INSERT INTO RiskEvent (id, userId, type, severity, details) VALUES (?, ?, 'duplicate_bank_ref', 'high', ?)")
       .run(newId(), userId, JSON.stringify({ depositId, duplicateOf: dup.id, bankReference: refTrim }));
     throw new ApiError(409, "DUPLICATE_BANK_REF", "Bank reference already submitted");
   }
 
-  db()
+  await db()
     .prepare(
       "UPDATE DepositRequest SET bankReference = ?, receiptStorageKey = ?, status = 'awaiting_verification', updatedAt = ? WHERE id = ?",
     )
@@ -176,18 +179,16 @@ export async function verifyDeposit(params: {
   verifiedAmount?: number;
   rejectReason?: string;
 }) {
-  const dep = db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get(params.depositId) as
-    | {
-        id: string;
-        userId: string;
-        agentId: string | null;
-        paymentAccountId: string | null;
-        claimedAmount: number;
-        bankReference: string | null;
-        status: string;
-        commissionBps: number;
-      }
-    | undefined;
+  const dep = await db().prepare("SELECT * FROM DepositRequest WHERE id = ?").get<{
+    id: string;
+    userId: string;
+    agentId: string | null;
+    paymentAccountId: string | null;
+    claimedAmount: number;
+    bankReference: string | null;
+    status: string;
+    commissionBps: number;
+  }>(params.depositId);
   if (!dep) throw new ApiError(404, "DEPOSIT_NOT_FOUND", "Deposit request not found");
   if (params.actorRole === "agent" && dep.agentId !== params.agentId) {
     throw new ApiError(403, "FORBIDDEN", "Not assigned to this deposit");
@@ -197,7 +198,7 @@ export async function verifyDeposit(params: {
   }
 
   if (params.action === "reject") {
-    db()
+    await db()
       .prepare(
         "UPDATE DepositRequest SET status = 'rejected', rejectedReason = ?, verifiedAt = ?, updatedAt = ? WHERE id = ?",
       )
@@ -224,19 +225,19 @@ export async function verifyDeposit(params: {
   });
 
   if (dep.agentId) {
-    db()
+    await db()
       .prepare(
         "UPDATE Agent SET currentUnsettledAmount = currentUnsettledAmount + ?, lastActiveAt = ?, updatedAt = ? WHERE id = ?",
       )
       .run(amount - commissionAmount, nowIso(), nowIso(), dep.agentId);
     if (dep.paymentAccountId) {
-      db()
+      await db()
         .prepare("UPDATE AgentPaymentAccount SET dailyReceivedTotal = dailyReceivedTotal + ? WHERE id = ?")
         .run(amount, dep.paymentAccountId);
     }
   }
 
-  db()
+  await db()
     .prepare(
       `UPDATE DepositRequest
        SET status = 'confirmed', verifiedAmount = ?, commissionAmount = ?, verifiedAt = ?, updatedAt = ?
@@ -263,12 +264,12 @@ export async function createWithdrawalRequest(input: {
   }
 
   const kycThreshold = await getSetting<number>("compliance.kyc_withdrawal_threshold_santim");
-  const user = db().prepare("SELECT kycLevel FROM User WHERE id = ?").get(input.userId) as { kycLevel: number };
+  const user = (await db().prepare("SELECT kycLevel FROM User WHERE id = ?").get<{ kycLevel: number }>(input.userId))!;
   if (input.amount >= kycThreshold && user.kycLevel < 1) {
     throw new ApiError(403, "KYC_REQUIRED", `Withdrawals of ${kycThreshold / 100} ETB or more require KYC level 1+`);
   }
 
-  const existing = db()
+  const existing = await db()
     .prepare("SELECT * FROM WithdrawalRequest WHERE idempotencyKey = ?")
     .get(input.idempotencyKey);
   if (existing) return existing;
@@ -277,7 +278,7 @@ export async function createWithdrawalRequest(input: {
   try {
     const commissionBps = await getEffectiveCommissionBps(null, "withdrawal");
     const id = newId();
-    db()
+    await db()
       .prepare(
         `INSERT INTO WithdrawalRequest
          (id, userId, amount, destinationProvider, destinationAccount, destinationName, status, commissionBps, idempotencyKey)
@@ -306,9 +307,12 @@ export async function approveOrRejectWithdrawal(params: {
   action: "approve" | "reject";
   assignAgentId?: string;
 }) {
-  const wr = db().prepare("SELECT * FROM WithdrawalRequest WHERE id = ?").get(params.withdrawalId) as
-    | { id: string; userId: string; amount: number; status: string }
-    | undefined;
+  const wr = await db().prepare("SELECT * FROM WithdrawalRequest WHERE id = ?").get<{
+    id: string;
+    userId: string;
+    amount: number;
+    status: string;
+  }>(params.withdrawalId);
   if (!wr) throw new ApiError(404, "WITHDRAWAL_NOT_FOUND", "Withdrawal request not found");
   if (wr.status !== "pending_admin") {
     throw new ApiError(400, "INVALID_STATUS", `Withdrawal is in status ${wr.status}`);
@@ -316,7 +320,7 @@ export async function approveOrRejectWithdrawal(params: {
 
   if (params.action === "reject") {
     await releaseLock(wr.userId, wr.amount);
-    db()
+    await db()
       .prepare("UPDATE WithdrawalRequest SET status = 'rejected', approvedBy = ?, updatedAt = ? WHERE id = ?")
       .run(params.adminId, nowIso(), wr.id);
     return db().prepare("SELECT * FROM WithdrawalRequest WHERE id = ?").get(wr.id);
@@ -324,13 +328,13 @@ export async function approveOrRejectWithdrawal(params: {
 
   let agentId = params.assignAgentId ?? null;
   if (!agentId) {
-    const agent = db()
+    const agent = await db()
       .prepare("SELECT id FROM Agent WHERE status = 'active' ORDER BY currentUnsettledAmount DESC LIMIT 1")
-      .get() as { id: string } | undefined;
+      .get<{ id: string }>();
     agentId = agent?.id ?? null;
   }
   const commissionBps = await getEffectiveCommissionBps(agentId, "withdrawal");
-  db()
+  await db()
     .prepare(
       `UPDATE WithdrawalRequest
        SET status = ?, approvedBy = ?, assignedAgentId = ?, commissionBps = ?, updatedAt = ?
@@ -349,9 +353,14 @@ export async function markWithdrawalPaid(params: {
   payoutReference: string;
   payoutProofKey?: string;
 }) {
-  const wr = db().prepare("SELECT * FROM WithdrawalRequest WHERE id = ?").get(params.withdrawalId) as
-    | { id: string; userId: string; amount: number; status: string; assignedAgentId: string | null; commissionBps: number }
-    | undefined;
+  const wr = await db().prepare("SELECT * FROM WithdrawalRequest WHERE id = ?").get<{
+    id: string;
+    userId: string;
+    amount: number;
+    status: string;
+    assignedAgentId: string | null;
+    commissionBps: number;
+  }>(params.withdrawalId);
   if (!wr) throw new ApiError(404, "WITHDRAWAL_NOT_FOUND", "Withdrawal request not found");
   if (params.actorRole === "agent" && wr.assignedAgentId !== params.agentId) {
     throw new ApiError(403, "FORBIDDEN", "Not assigned to this withdrawal");
@@ -376,12 +385,12 @@ export async function markWithdrawalPaid(params: {
   });
 
   if (wr.assignedAgentId) {
-    db()
+    await db()
       .prepare("UPDATE Agent SET currentUnsettledAmount = currentUnsettledAmount - ?, updatedAt = ? WHERE id = ?")
       .run(wr.amount + commissionAmount, nowIso(), wr.assignedAgentId);
   }
 
-  db()
+  await db()
     .prepare(
       `UPDATE WithdrawalRequest
        SET status = 'paid', payoutReference = ?, payoutProofKey = ?, commissionAmount = ?, updatedAt = ?
@@ -395,27 +404,31 @@ export async function markWithdrawalPaid(params: {
 export async function computeAgentSettlementSummary(agentId: string, periodStart: Date, periodEnd: Date) {
   const s = periodStart.toISOString();
   const e = periodEnd.toISOString();
-  const dep = db()
+  const dep = (await db()
     .prepare(
       `SELECT COALESCE(SUM(verifiedAmount), 0) AS collected, COALESCE(SUM(commissionAmount), 0) AS comm
        FROM DepositRequest WHERE agentId = ? AND status = 'confirmed' AND verifiedAt >= ? AND verifiedAt <= ?`,
     )
-    .get(agentId, s, e) as { collected: number; comm: number };
-  const wr = db()
+    .get<{ collected: number; comm: number }>(agentId, s, e))!;
+  const wr = (await db()
     .prepare(
       `SELECT COALESCE(SUM(amount), 0) AS paid, COALESCE(SUM(commissionAmount), 0) AS comm
        FROM WithdrawalRequest WHERE assignedAgentId = ? AND status = 'paid' AND updatedAt >= ? AND updatedAt <= ?`,
     )
-    .get(agentId, s, e) as { paid: number; comm: number };
+    .get<{ paid: number; comm: number }>(agentId, s, e))!;
 
-  const owedToCompany = (dep.collected - dep.comm) - (wr.paid + wr.comm);
+  const depCollected = Number(dep.collected);
+  const depComm = Number(dep.comm);
+  const wrPaid = Number(wr.paid);
+  const wrComm = Number(wr.comm);
+  const owedToCompany = (depCollected - depComm) - (wrPaid + wrComm);
   return {
     agentId,
-    depositsCollected: dep.collected,
-    depositCommission: dep.comm,
-    withdrawalsPaid: wr.paid,
-    withdrawalCommission: wr.comm,
-    totalCommission: dep.comm + wr.comm,
+    depositsCollected: depCollected,
+    depositCommission: depComm,
+    withdrawalsPaid: wrPaid,
+    withdrawalCommission: wrComm,
+    totalCommission: depComm + wrComm,
     owedToCompany,
   };
 }

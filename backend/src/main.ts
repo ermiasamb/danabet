@@ -6,7 +6,7 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import { Server as SocketIOServer } from "socket.io";
 import { config } from "./config";
-import { db, initDb, runDbMaintenance } from "./db";
+import { closeDb, db, dbDriver, initDb, runDbMaintenance } from "./db";
 import { requestIdMiddleware } from "./middleware/auth";
 import {
   antiTamperHeadersMiddleware,
@@ -20,8 +20,8 @@ import * as lucky50Svc from "./modules/pick50/lucky50.service";
 import * as ledgerSvc from "./modules/wallet/ledger.service";
 import { ensureSeeded } from "../prisma/seed";
 
-export function createApp() {
-  initDb();
+export async function createApp() {
+  await initDb();
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
@@ -124,17 +124,19 @@ export function startScheduler(
     if (ticking) return;
     ticking = true;
     try {
-      const templates = db().prepare("SELECT * FROM BingoRoomTemplate WHERE isActive = 1").all() as Array<{
-        id: string;
-        minPlayers: number;
-        lobbyCountdownSec: number;
-        drawIntervalSec: number;
-      }>;
+      const templates = await db()
+        .prepare("SELECT * FROM BingoRoomTemplate WHERE isActive = 1")
+        .all<{
+          id: string;
+          minPlayers: number;
+          lobbyCountdownSec: number;
+          drawIntervalSec: number;
+        }>();
 
       for (const tpl of templates) {
-        const lobby = db()
+        const lobby = await db()
           .prepare("SELECT * FROM BingoRound WHERE templateId = ? AND status = 'lobby' LIMIT 1")
-          .get(tpl.id) as { id: string; startsAt: string | null; playerCount: number; pool: number } | undefined;
+          .get<{ id: string; startsAt: string | null; playerCount: number; pool: number }>(tpl.id);
 
         if (!lobby) {
           const fresh = await bingoSvc.createRound(tpl.id);
@@ -145,7 +147,7 @@ export function startScheduler(
             emitBingo(lobby.id, "round:started", { roundId: lobby.id });
             await bingoSvc.createRound(tpl.id);
           } else if (lobby.pool === 0) {
-            db()
+            await db()
               .prepare("UPDATE BingoRound SET startsAt = ? WHERE id = ?")
               .run(new Date(Date.now() + tpl.lobbyCountdownSec * 1000).toISOString(), lobby.id);
           } else {
@@ -156,13 +158,13 @@ export function startScheduler(
         }
       }
 
-      const drawingRounds = db()
+      const drawingRounds = await db()
         .prepare(
           `SELECT r.id, t.drawIntervalSec FROM BingoRound r
            JOIN BingoRoomTemplate t ON t.id = r.templateId
            WHERE r.status = 'drawing'`,
         )
-        .all() as Array<{ id: string; drawIntervalSec: number }>;
+        .all<{ id: string; drawIntervalSec: number }>();
 
       const now = Date.now();
       for (const r of drawingRounds) {
@@ -173,7 +175,7 @@ export function startScheduler(
         }
       }
 
-      lucky50Svc.tickLucky50(emitLucky50);
+      await lucky50Svc.tickLucky50(emitLucky50);
     } catch (err) {
       console.error("[scheduler]", err);
     } finally {
@@ -186,7 +188,7 @@ export function startScheduler(
     try {
       const check = await ledgerSvc.verifyZeroSum();
       if (!check.balanced) console.error("[LEDGER ALERT] Zero-sum violation!", check);
-      runDbMaintenance();
+      await runDbMaintenance();
     } catch (err) {
       console.error("[recon]", err);
     }
@@ -200,18 +202,24 @@ export function startScheduler(
 
 if (require.main === module) {
   (async () => {
-    const { server, io, emitBingo, emitLucky50 } = createApp();
+    const { server, io, emitBingo, emitLucky50 } = await createApp();
     await ensureSeeded();
     const shouldRunScheduler = config.APP_ROLE === "all" || config.APP_ROLE === "worker";
     const stopScheduler = shouldRunScheduler ? startScheduler(emitBingo, emitLucky50) : () => {};
     server.listen(config.PORT, "0.0.0.0", () => {
-      console.log(`Danabet backend listening on http://0.0.0.0:${config.PORT} (env=${config.APP_ENV}, role=${config.APP_ROLE}, pid=${process.pid})`);
+      console.log(
+        `Danabet backend listening on http://0.0.0.0:${config.PORT} (db=${dbDriver()}, env=${config.APP_ENV}, role=${config.APP_ROLE}, pid=${process.pid})`,
+      );
     });
     const shutdown = async () => {
       stopScheduler();
       io.close();
-      server.close(() => {
-        try { db().close(); } catch { /* ignore */ }
+      server.close(async () => {
+        try {
+          await closeDb();
+        } catch {
+          /* ignore */
+        }
         process.exit(0);
       });
       setTimeout(() => process.exit(0), 5000).unref();

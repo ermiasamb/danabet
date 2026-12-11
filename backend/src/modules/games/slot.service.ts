@@ -1,4 +1,4 @@
-import { db, newId, nowIso } from "../../db";
+import { db, dbDriver, newId, nowIso } from "../../db";
 import { config } from "../../config";
 import { ApiError } from "../../utils/http";
 import { hmacSha256, secureInt, timingSafeEqualHex, randomToken } from "../../utils/crypto";
@@ -6,16 +6,16 @@ import { assertSantim } from "../../utils/money";
 import { postTransaction, getWallet, userAccountCode, HOUSE_REVENUE } from "../wallet/ledger.service";
 import { DEFAULT_SETTINGS } from "../settings/settings.service";
 
-export function getSlotConfig() {
-  const readKey = <T>(key: string): T => {
-    const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
+export async function getSlotConfig() {
+  const readKey = async <T>(key: string): Promise<T> => {
+    const row = await db().prepare("SELECT value FROM Setting WHERE `key` = ?").get<{ value: string }>(key);
     return row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
   };
   return {
-    enabled: Boolean(readKey<boolean>("slots.enabled") ?? true),
-    targetRtpBps: Math.min(9646, Math.max(8000, Number(readKey<number>("slots.target_rtp_bps") ?? 9646))),
-    minBetSantim: Math.max(100, Number(readKey<number>("slots.min_bet_santim") ?? 100)),
-    maxBetSantim: Math.max(100, Number(readKey<number>("slots.max_bet_santim") ?? 50000)),
+    enabled: Boolean((await readKey<boolean>("slots.enabled")) ?? true),
+    targetRtpBps: Math.min(9646, Math.max(8000, Number((await readKey<number>("slots.target_rtp_bps")) ?? 9646))),
+    minBetSantim: Math.max(100, Number((await readKey<number>("slots.min_bet_santim")) ?? 100)),
+    maxBetSantim: Math.max(100, Number((await readKey<number>("slots.max_bet_santim")) ?? 50000)),
     nativeTheoreticalRtpBps: 9646,
     rngAlgorithm: "Node.js CSPRNG (crypto.randomInt) on 96-stop weighted reel strip",
   };
@@ -154,26 +154,33 @@ export function spinSlotReels(): {
 }
 
 export async function getOrCreateDemoBalance(userId: string): Promise<number> {
-  const existing = db().prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get(userId) as
-    | { balance: number }
-    | undefined;
+  const existing = await db().prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(userId);
   if (existing) return existing.balance;
-  db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), userId);
+  await db().prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), userId);
   return 100000;
 }
 
 export async function refillDemoBalance(userId: string): Promise<number> {
-  db()
-    .prepare(
-      `INSERT INTO DemoBalance (id, userId, balance, updatedAt) VALUES (?, ?, 100000, ?)
-       ON CONFLICT(userId) DO UPDATE SET balance = 100000, updatedAt = excluded.updatedAt`,
-    )
-    .run(newId(), userId, nowIso());
+  if (dbDriver() === "mysql") {
+    await db()
+      .prepare(
+        `INSERT INTO DemoBalance (id, userId, balance, updatedAt) VALUES (?, ?, 100000, ?)
+         ON DUPLICATE KEY UPDATE balance = 100000, updatedAt = VALUES(updatedAt)`,
+      )
+      .run(newId(), userId, nowIso());
+  } else {
+    await db()
+      .prepare(
+        `INSERT INTO DemoBalance (id, userId, balance, updatedAt) VALUES (?, ?, 100000, ?)
+         ON CONFLICT(userId) DO UPDATE SET balance = 100000, updatedAt = excluded.updatedAt`,
+      )
+      .run(newId(), userId, nowIso());
+  }
   return 100000;
 }
 
 export async function spinDemoSlot(userId: string | null, betAmount: number) {
-  const cfg = getSlotConfig();
+  const cfg = await getSlotConfig();
   if (!cfg.enabled) {
     throw new ApiError(403, "GAME_PAUSED", "Slots is temporarily paused by administrator");
   }
@@ -195,11 +202,9 @@ export async function spinDemoSlot(userId: string | null, betAmount: number) {
   }
 
   let spin = spinSlotReels();
-  // Exact CSPRNG RTP calibration when admin configures targetRtpBps below native 96.46%
   if (spin.multiplier > 0 && cfg.targetRtpBps < cfg.nativeTheoreticalRtpBps) {
     const keepRoll = secureInt(0, cfg.nativeTheoreticalRtpBps);
     if (keepRoll >= cfg.targetRtpBps) {
-      // Re-draw a non-winning CSPRNG spin so paytable multipliers stay 100% authentic
       for (let tries = 0; tries < 25; tries++) {
         const alt = spinSlotReels();
         if (alt.multiplier === 0) {
@@ -213,7 +218,7 @@ export async function spinDemoSlot(userId: string | null, betAmount: number) {
   const balanceAfter = balanceBefore - betAmount + winAmount;
 
   if (userId) {
-    db().prepare("UPDATE DemoBalance SET balance = ?, updatedAt = ? WHERE userId = ?").run(balanceAfter, nowIso(), userId);
+    await db().prepare("UPDATE DemoBalance SET balance = ?, updatedAt = ? WHERE userId = ?").run(balanceAfter, nowIso(), userId);
   }
 
   return {
@@ -250,27 +255,27 @@ export function verifyProviderSignature(rawBody: string, signatureHeader: string
 }
 
 export async function launchGameSession(gameSlug: string, userId: string | null, mode: "demo" | "real") {
-  const game = db()
+  const game = await db()
     .prepare(
       `SELECT g.*, gp.slug AS providerSlug, gp.name AS providerName, gp.adapter
        FROM Game g LEFT JOIN GameProvider gp ON gp.id = g.providerId WHERE g.slug = ?`,
     )
-    .get(gameSlug) as { id: string; slug: string; name: string; isActive: number } | undefined;
+    .get<{ id: string; slug: string; name: string; isActive: number }>(gameSlug);
   if (!game || !game.isActive) throw new ApiError(404, "GAME_NOT_FOUND", "Game not found");
   if (mode === "real" && !userId) throw new ApiError(401, "AUTH_REQUIRED", "Login required for real-money play");
 
   const id = newId();
   const token = randomToken(16);
-  db()
+  await db()
     .prepare("INSERT INTO GameSession (id, gameId, userId, mode, token) VALUES (?, ?, ?, ?, ?)")
     .run(id, game.id, userId, mode, token);
   return { sessionId: id, token, game, mode };
 }
 
 export async function handleSeamlessCallback(payload: SeamlessCallbackPayload) {
-  const session = db()
+  const session = await db()
     .prepare("SELECT * FROM GameSession WHERE token = ?")
-    .get(payload.sessionToken) as { id: string; userId: string | null; mode: string } | undefined;
+    .get<{ id: string; userId: string | null; mode: string }>(payload.sessionToken);
   if (!session || session.userId !== payload.userId) {
     throw new ApiError(401, "INVALID_SESSION", "Invalid provider game session");
   }
@@ -286,17 +291,15 @@ export async function handleSeamlessCallback(payload: SeamlessCallbackPayload) {
   const amount = payload.amount ?? 0;
   assertSantim(amount, "amount");
 
-  const existingBet = db().prepare("SELECT id FROM GameBet WHERE providerTxId = ?").get(payload.providerTxId) as
-    | { id: string }
-    | undefined;
+  const existingBet = await db().prepare("SELECT id FROM GameBet WHERE providerTxId = ?").get<{ id: string }>(payload.providerTxId);
   if (existingBet) {
     const w = await getWallet(payload.userId);
     return { status: "ok", replayed: true, balance: w.balance - w.lockedBalance, txId: existingBet.id };
   }
 
-  const round = db().prepare("SELECT id FROM GameRound WHERE id = ?").get(payload.roundId);
+  const round = await db().prepare("SELECT id FROM GameRound WHERE id = ?").get(payload.roundId);
   if (!round) {
-    db()
+    await db()
       .prepare("INSERT INTO GameRound (id, sessionId, status) VALUES (?, ?, 'active')")
       .run(payload.roundId, session.id);
   }
@@ -314,7 +317,7 @@ export async function handleSeamlessCallback(payload: SeamlessCallbackPayload) {
         { accountCode: HOUSE_REVENUE, direction: "CREDIT", amount },
       ],
     });
-    db()
+    await db()
       .prepare("INSERT INTO GameBet (id, userId, roundId, betAmount, providerTxId) VALUES (?, ?, ?, ?, ?)")
       .run(betId, payload.userId, payload.roundId, amount, payload.providerTxId);
   } else if (payload.action === "win") {
@@ -331,10 +334,10 @@ export async function handleSeamlessCallback(payload: SeamlessCallbackPayload) {
         ],
       });
     }
-    db()
+    await db()
       .prepare("INSERT INTO GameBet (id, userId, roundId, betAmount, winAmount, providerTxId) VALUES (?, ?, ?, 0, ?, ?)")
       .run(betId, payload.userId, payload.roundId, amount, payload.providerTxId);
-    db().prepare("UPDATE GameRound SET status = 'finished' WHERE id = ?").run(payload.roundId);
+    await db().prepare("UPDATE GameRound SET status = 'finished' WHERE id = ?").run(payload.roundId);
   } else {
     await postTransaction({
       type: "refund",
@@ -347,7 +350,7 @@ export async function handleSeamlessCallback(payload: SeamlessCallbackPayload) {
         { accountCode: userAccountCode(payload.userId), direction: "CREDIT", amount },
       ],
     });
-    db()
+    await db()
       .prepare("INSERT INTO GameBet (id, userId, roundId, betAmount, winAmount, providerTxId) VALUES (?, ?, ?, 0, ?, ?)")
       .run(betId, payload.userId, payload.roundId, amount, payload.providerTxId);
   }

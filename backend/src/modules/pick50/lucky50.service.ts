@@ -1,4 +1,4 @@
-import { db, newId, nowIso, tx } from "../../db";
+import { db, forUpdate, newId, nowIso, tx } from "../../db";
 import { ApiError } from "../../utils/http";
 import { hmacSha256, randomToken, sha256Hex } from "../../utils/crypto";
 import { HOUSE_REVENUE, postTransaction, roundPoolCode, userAccountCode } from "../wallet/ledger.service";
@@ -7,16 +7,16 @@ import { DEFAULT_SETTINGS } from "../settings/settings.service";
 export const LUCKY50_TOTAL_SLOTS = 50;
 export const LUCKY50_DRAW_DELAY_MS = 4500;
 
-export function getLucky50Config() {
-  const readKey = <T>(key: string): T => {
-    const row = db().prepare("SELECT value FROM Setting WHERE key = ?").get(key) as { value: string } | undefined;
+export async function getLucky50Config() {
+  const readKey = async <T>(key: string): Promise<T> => {
+    const row = await db().prepare("SELECT value FROM Setting WHERE `key` = ?").get<{ value: string }>(key);
     return row ? (JSON.parse(row.value) as T) : (DEFAULT_SETTINGS[key] as T);
   };
   return {
-    enabled: Boolean(readKey<boolean>("lucky50.enabled") ?? true),
-    drawDelayMs: Number(readKey<number>("lucky50.draw_delay_ms") ?? LUCKY50_DRAW_DELAY_MS),
+    enabled: Boolean((await readKey<boolean>("lucky50.enabled")) ?? true),
+    drawDelayMs: Number((await readKey<number>("lucky50.draw_delay_ms")) ?? LUCKY50_DRAW_DELAY_MS),
     rulesText:
-      readKey<string>("lucky50.rules_text") ||
+      (await readKey<string>("lucky50.rules_text")) ||
       "Pick 1 to 50 cards. Draw starts at 50/50 sold: 1st gets 60%, 2nd gets 20%, House retains 20%.",
     rngAlgorithm: "Node.js CSPRNG + HMAC-SHA256 Fisher-Yates Commit-Reveal",
   };
@@ -48,42 +48,39 @@ export interface Lucky50RoundRow {
   createdAt: string;
 }
 
-export function createLucky50Round(templateId: string): Lucky50RoundRow {
-  const tpl = db().prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get(templateId) as
-    | Lucky50TemplateRow
-    | undefined;
+export async function createLucky50Round(templateId: string): Promise<Lucky50RoundRow> {
+  const tpl = await db().prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get<Lucky50TemplateRow>(templateId);
   if (!tpl) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Lucky 50 room not found");
 
-  const existing = db()
+  const existing = await db()
     .prepare("SELECT * FROM Lucky50Round WHERE templateId = ? AND status IN ('lobby', 'drawing') LIMIT 1")
-    .get(templateId) as Lucky50RoundRow | undefined;
+    .get<Lucky50RoundRow>(templateId);
   if (existing) return existing;
 
   const id = newId();
   const serverSeed = randomToken(24);
   const serverSeedHash = sha256Hex(serverSeed);
-  db()
+  await db()
     .prepare(
       `INSERT INTO Lucky50Round (id, templateId, status, serverSeedHash, serverSeed, pool, soldCount)
        VALUES (?, ?, 'lobby', ?, ?, 0, 0)`,
     )
     .run(id, templateId, serverSeedHash, serverSeed);
 
-  return db().prepare("SELECT * FROM Lucky50Round WHERE id = ?").get(id) as unknown as Lucky50RoundRow;
+  return (await db().prepare("SELECT * FROM Lucky50Round WHERE id = ?").get<Lucky50RoundRow>(id))!;
 }
 
-export function ensureLucky50Rounds() {
-  const templates = db()
+export async function ensureLucky50Rounds() {
+  const templates = await db()
     .prepare("SELECT id FROM Lucky50RoomTemplate WHERE isActive = 1 ORDER BY ticketPrice ASC")
-    .all() as Array<{ id: string }>;
+    .all<{ id: string }>();
   for (const t of templates) {
-    createLucky50Round(t.id);
+    await createLucky50Round(t.id);
   }
 }
 
 function deriveWinningNumbers(serverSeed: string, roundId: string): { firstNumber: number; secondNumber: number } {
   const pool = Array.from({ length: LUCKY50_TOTAL_SLOTS }, (_, i) => i + 1);
-  // Deterministic Fisher-Yates for first 2 slots
   for (let i = 0; i < 2; i++) {
     const hex = hmacSha256(serverSeed, `${roundId}:pick:${i}`).slice(0, 8);
     const r = parseInt(hex, 16) % (pool.length - i);
@@ -95,47 +92,48 @@ function deriveWinningNumbers(serverSeed: string, roundId: string): { firstNumbe
   return { firstNumber: pool[0], secondNumber: pool[1] };
 }
 
-export function getRoomsOverview(userId: string | null) {
-  ensureLucky50Rounds();
-  const templates = db()
+export async function getRoomsOverview(userId: string | null) {
+  await ensureLucky50Rounds();
+  const templates = await db()
     .prepare("SELECT * FROM Lucky50RoomTemplate WHERE isActive = 1 ORDER BY ticketPrice ASC")
-    .all() as unknown as Lucky50TemplateRow[];
+    .all<Lucky50TemplateRow>();
 
-  const rooms = templates.map((tpl) => {
-    // Prefer an active drawing round, else recently settled (<12s), else open lobby
-    const drawing = db()
+  const recentThresholdIso = new Date(Date.now() - 12_000).toISOString();
+
+  const rooms = [];
+  for (const tpl of templates) {
+    const drawing = await db()
       .prepare("SELECT * FROM Lucky50Round WHERE templateId = ? AND status = 'drawing' ORDER BY createdAt DESC LIMIT 1")
-      .get(tpl.id) as Lucky50RoundRow | undefined;
+      .get<Lucky50RoundRow>(tpl.id);
 
     const recentSettled = !drawing
-      ? (db()
+      ? await db()
           .prepare(
             `SELECT * FROM Lucky50Round
              WHERE templateId = ? AND status = 'settled'
-               AND settledAt IS NOT NULL
-               AND (julianday('now') - julianday(settledAt)) * 86400 < 12
+               AND settledAt IS NOT NULL AND settledAt >= ?
              ORDER BY settledAt DESC LIMIT 1`,
           )
-          .get(tpl.id) as Lucky50RoundRow | undefined)
+          .get<Lucky50RoundRow>(tpl.id, recentThresholdIso)
       : undefined;
 
     const lobby =
       drawing ??
       recentSettled ??
-      (db()
+      (await db()
         .prepare("SELECT * FROM Lucky50Round WHERE templateId = ? AND status = 'lobby' ORDER BY createdAt DESC LIMIT 1")
-        .get(tpl.id) as Lucky50RoundRow | undefined) ??
-      createLucky50Round(tpl.id);
+        .get<Lucky50RoundRow>(tpl.id)) ??
+      (await createLucky50Round(tpl.id));
 
-    const tickets = db()
-      .prepare("SELECT cardNumber, userId, rank, prize FROM Lucky50Ticket WHERE roundId = ? ORDER BY cardNumber ASC")
-      .all(lobby.id) as Array<{ cardNumber: number; userId: string; rank: number; prize: number }>;
+    const tickets = await db()
+      .prepare("SELECT cardNumber, userId, `rank`, prize FROM Lucky50Ticket WHERE roundId = ? ORDER BY cardNumber ASC")
+      .all<{ cardNumber: number; userId: string; rank: number; prize: number }>(lobby.id);
 
     const takenNumbers = tickets.map((x) => x.cardNumber);
     const myTickets = userId ? tickets.filter((x) => x.userId === userId) : [];
 
     const totalPoolIfFull = LUCKY50_TOTAL_SLOTS * tpl.ticketPrice;
-    return {
+    rooms.push({
       template: {
         id: tpl.id,
         name: tpl.name,
@@ -168,13 +166,13 @@ export function getRoomsOverview(userId: string | null) {
           .sort((a, b) => a.rank - b.rank)
           .map((t) => ({ cardNumber: t.cardNumber, rank: t.rank, prize: t.prize, isMine: userId === t.userId })),
       },
-    };
-  });
+    });
+  }
 
   const myHistory = userId
-    ? (db()
+    ? await db()
         .prepare(
-          `SELECT t.id, t.roundId, t.cardNumber, t.rank, t.prize, t.createdAt,
+          `SELECT t.id, t.roundId, t.cardNumber, t.\`rank\` AS \`rank\`, t.prize, t.createdAt,
                   r.status AS roundStatus, r.firstNumber, r.secondNumber, r.pool,
                   tpl.name AS roomName, tpl.ticketPrice
            FROM Lucky50Ticket t
@@ -183,10 +181,10 @@ export function getRoomsOverview(userId: string | null) {
            WHERE t.userId = ?
            ORDER BY t.createdAt DESC LIMIT 50`,
         )
-        .all(userId) as Array<Record<string, unknown>>)
+        .all<Record<string, unknown>>(userId)
     : [];
 
-  const config = getLucky50Config();
+  const config = await getLucky50Config();
   return { rooms, myHistory, config };
 }
 
@@ -196,7 +194,7 @@ export async function buyCards(
   rawCardNumbers: number[],
   idempotencyKey: string,
 ) {
-  const cfg = getLucky50Config();
+  const cfg = await getLucky50Config();
   if (!cfg.enabled) {
     throw new ApiError(403, "GAME_PAUSED", "Lucky 50 is temporarily paused by administrator");
   }
@@ -210,30 +208,28 @@ export async function buyCards(
     }
   }
 
-  return tx((conn) => {
-    const round = conn.prepare("SELECT * FROM Lucky50Round WHERE id = ?").get(roundId) as Lucky50RoundRow | undefined;
+  return tx(async (conn) => {
+    const round = await conn.prepare(forUpdate("SELECT * FROM Lucky50Round WHERE id = ?")).get<Lucky50RoundRow>(roundId);
     if (!round) throw new ApiError(404, "ROUND_NOT_FOUND", "Lucky 50 round not found");
     if (round.status !== "lobby") {
       throw new ApiError(400, "ROUND_NOT_OPEN", "This round is already drawing or settled");
     }
 
-    const tpl = conn.prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get(round.templateId) as
-      | Lucky50TemplateRow
-      | undefined;
+    const tpl = await conn.prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get<Lucky50TemplateRow>(round.templateId);
     if (!tpl) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Room template missing");
     if (!tpl.isActive) throw new ApiError(403, "ROOM_PAUSED", "This Lucky 50 room is paused by administrator");
 
-    const existingMine = conn
+    const existingMine = (await conn
       .prepare("SELECT COUNT(*) AS cnt FROM Lucky50Ticket WHERE roundId = ? AND userId = ?")
-      .get(roundId, userId) as { cnt: number };
-    if (existingMine.cnt + uniqueCards.length > tpl.maxCardsPerPlayer) {
+      .get<{ cnt: number }>(roundId, userId))!;
+    if (Number(existingMine.cnt) + uniqueCards.length > tpl.maxCardsPerPlayer) {
       throw new ApiError(400, "MAX_CARDS_EXCEEDED", `Maximum ${tpl.maxCardsPerPlayer} numbers allowed per player`);
     }
 
     const placeholders = uniqueCards.map(() => "?").join(",");
-    const conflicts = conn
+    const conflicts = await conn
       .prepare(`SELECT cardNumber FROM Lucky50Ticket WHERE roundId = ? AND cardNumber IN (${placeholders})`)
-      .all(roundId, ...uniqueCards) as Array<{ cardNumber: number }>;
+      .all<{ cardNumber: number }>(roundId, ...uniqueCards);
     if (conflicts.length > 0) {
       throw new ApiError(
         409,
@@ -243,14 +239,14 @@ export async function buyCards(
     }
 
     const cost = uniqueCards.length * tpl.ticketPrice;
-    const w = conn.prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?").get(userId) as
-      | { balance: number; lockedBalance: number }
-      | undefined;
+    const w = await conn
+      .prepare(forUpdate("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?"))
+      .get<{ balance: number; lockedBalance: number }>(userId);
     if (!w || w.balance - w.lockedBalance < cost) {
       throw new ApiError(400, "INSUFFICIENT_BALANCE", "Insufficient spendable ETB balance");
     }
 
-    postTransaction({
+    await postTransaction({
       type: "LUCKY50_BET",
       referenceType: "lucky50",
       referenceId: roundId,
@@ -262,10 +258,10 @@ export async function buyCards(
     });
 
     const insertStmt = conn.prepare(
-      "INSERT INTO Lucky50Ticket (id, roundId, userId, cardNumber, rank, prize) VALUES (?, ?, ?, ?, 0, 0)",
+      "INSERT INTO Lucky50Ticket (id, roundId, userId, cardNumber, `rank`, prize) VALUES (?, ?, ?, ?, 0, 0)",
     );
     for (const num of uniqueCards) {
-      insertStmt.run(newId(), roundId, userId, num);
+      await insertStmt.run(newId(), roundId, userId, num);
     }
 
     const newSold = round.soldCount + uniqueCards.length;
@@ -273,25 +269,24 @@ export async function buyCards(
     const fullNow = newSold >= LUCKY50_TOTAL_SLOTS;
 
     if (fullNow) {
-      conn
+      await conn
         .prepare(
           "UPDATE Lucky50Round SET soldCount = ?, pool = ?, status = 'drawing', drawStartedAt = ?, updatedAt = ? WHERE id = ?",
         )
         .run(newSold, newPool, nowIso(), nowIso(), roundId);
     } else {
-      conn
+      await conn
         .prepare("UPDATE Lucky50Round SET soldCount = ?, pool = ?, updatedAt = ? WHERE id = ?")
         .run(newSold, newPool, nowIso(), roundId);
     }
 
-    const allTaken = conn
+    const allTaken = await conn
       .prepare("SELECT cardNumber FROM Lucky50Ticket WHERE roundId = ? ORDER BY cardNumber ASC")
-      .all(roundId) as Array<{ cardNumber: number }>;
+      .all<{ cardNumber: number }>(roundId);
 
-    const updatedW = conn.prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?").get(userId) as {
-      balance: number;
-      lockedBalance: number;
-    };
+    const updatedW = (await conn
+      .prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?")
+      .get<{ balance: number; lockedBalance: number }>(userId))!;
 
     return {
       roundId,
@@ -307,42 +302,40 @@ export async function buyCards(
   });
 }
 
-export function settleRound(roundId: string) {
-  return tx((conn) => {
-    const round = conn.prepare("SELECT * FROM Lucky50Round WHERE id = ?").get(roundId) as Lucky50RoundRow | undefined;
+export async function settleRound(roundId: string) {
+  return tx(async (conn) => {
+    const round = await conn.prepare(forUpdate("SELECT * FROM Lucky50Round WHERE id = ?")).get<Lucky50RoundRow>(roundId);
     if (!round) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
     if (round.status === "settled") return null;
     if (round.soldCount < LUCKY50_TOTAL_SLOTS) {
       throw new ApiError(400, "POOL_NOT_FULL", "Drawing starts only when all 50 numbers are sold");
     }
 
-    const tpl = conn.prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get(round.templateId) as
-      | Lucky50TemplateRow
-      | undefined;
+    const tpl = await conn.prepare("SELECT * FROM Lucky50RoomTemplate WHERE id = ?").get<Lucky50TemplateRow>(round.templateId);
     if (!tpl) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Template missing");
 
     const seed = round.serverSeed || randomToken(24);
     const { firstNumber, secondNumber } = deriveWinningNumbers(seed, round.id);
 
-    const t1 = conn
+    const t1 = await conn
       .prepare("SELECT * FROM Lucky50Ticket WHERE roundId = ? AND cardNumber = ?")
-      .get(round.id, firstNumber) as { id: string; userId: string; cardNumber: number } | undefined;
-    const t2 = conn
+      .get<{ id: string; userId: string; cardNumber: number }>(round.id, firstNumber);
+    const t2 = await conn
       .prepare("SELECT * FROM Lucky50Ticket WHERE roundId = ? AND cardNumber = ?")
-      .get(round.id, secondNumber) as { id: string; userId: string; cardNumber: number } | undefined;
+      .get<{ id: string; userId: string; cardNumber: number }>(round.id, secondNumber);
 
     if (!t1 || !t2) {
       throw new ApiError(500, "TICKET_MISSING", "Winning ticket missing from full pool");
     }
 
-    const firstPrize = Math.floor((round.pool * tpl.firstBps) / 10000); // 60%
-    const secondPrize = Math.floor((round.pool * tpl.secondBps) / 10000); // 20%
-    const houseCut = round.pool - firstPrize - secondPrize; // 20%
+    const firstPrize = Math.floor((round.pool * tpl.firstBps) / 10000);
+    const secondPrize = Math.floor((round.pool * tpl.secondBps) / 10000);
+    const houseCut = round.pool - firstPrize - secondPrize;
 
-    conn.prepare("UPDATE Lucky50Ticket SET rank = 1, prize = ? WHERE id = ?").run(firstPrize, t1.id);
-    conn.prepare("UPDATE Lucky50Ticket SET rank = 2, prize = ? WHERE id = ?").run(secondPrize, t2.id);
+    await conn.prepare("UPDATE Lucky50Ticket SET `rank` = 1, prize = ? WHERE id = ?").run(firstPrize, t1.id);
+    await conn.prepare("UPDATE Lucky50Ticket SET `rank` = 2, prize = ? WHERE id = ?").run(secondPrize, t2.id);
 
-    postTransaction({
+    await postTransaction({
       type: "LUCKY50_SETTLE",
       referenceType: "lucky50",
       referenceId: round.id,
@@ -357,7 +350,7 @@ export function settleRound(roundId: string) {
     });
 
     const settledAt = nowIso();
-    conn
+    await conn
       .prepare(
         `UPDATE Lucky50Round
          SET status = 'settled', firstNumber = ?, secondNumber = ?, settledAt = ?, updatedAt = ?
@@ -385,21 +378,21 @@ export function settleRound(roundId: string) {
   });
 }
 
-export function tickLucky50(emitLucky50: (templateId: string, event: string, payload: unknown) => void) {
-  ensureLucky50Rounds();
-  const cfg = getLucky50Config();
-  const drawing = db()
+export async function tickLucky50(emitLucky50: (templateId: string, event: string, payload: unknown) => void) {
+  await ensureLucky50Rounds();
+  const cfg = await getLucky50Config();
+  const drawing = await db()
     .prepare("SELECT * FROM Lucky50Round WHERE status = 'drawing'")
-    .all() as unknown as Lucky50RoundRow[];
+    .all<Lucky50RoundRow>();
 
   const now = Date.now();
   for (const r of drawing) {
     const startedMs = r.drawStartedAt ? new Date(r.drawStartedAt).getTime() : now;
     if (now - startedMs >= cfg.drawDelayMs) {
-      const settled = settleRound(r.id);
+      const settled = await settleRound(r.id);
       if (settled) {
         emitLucky50(r.templateId, "lucky50:settled", settled);
-        const nextRound = createLucky50Round(r.templateId);
+        const nextRound = await createLucky50Round(r.templateId);
         emitLucky50(r.templateId, "lucky50:round_created", {
           roundId: nextRound.id,
           templateId: r.templateId,

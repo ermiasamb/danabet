@@ -1,4 +1,4 @@
-import { db, newId, nowIso, tx } from "../../db";
+import { db, forUpdate, newId, nowIso, tx, type DbConn } from "../../db";
 import { ApiError } from "../../utils/http";
 import { hmacSha256, randomToken, sha256Hex } from "../../utils/crypto";
 import { assertSantim } from "../../utils/money";
@@ -99,18 +99,15 @@ function deterministicCard(serverSeed: string, tag: string, initialNoEdge = fals
   const hex = hmacSha256(serverSeed, tag);
   const v1 = parseInt(hex.slice(0, 8), 16);
   const v2 = parseInt(hex.slice(8, 16), 16);
-  // Initial card drawn from 3..K (11 ranks) so both HIGH and LOW are open on deal
   const rank = initialNoEdge ? 3 + (v1 % 11) : 2 + (v1 % 13);
   const suit = SUITS[v2 % 4];
   return { rank, label: rankToLabel(rank), suit };
 }
 
-function ensureDemoBalance(userId: string): number {
-  const existing = db().prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get(userId) as
-    | { balance: number }
-    | undefined;
+async function ensureDemoBalance(conn: DbConn, userId: string): Promise<number> {
+  const existing = await conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(userId);
   if (existing) return existing.balance;
-  db().prepare("INSERT INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), userId);
+  await conn.prepare("INSERT OR IGNORE INTO DemoBalance (id, userId, balance) VALUES (?, ?, 100000)").run(newId(), userId);
   return 100000;
 }
 
@@ -195,23 +192,23 @@ export async function startSession(
   const anchor = deterministicCard(serverSeed, `${sessionId}:init`, true);
   const history = [{ type: "deal", card: anchor }];
 
-  const result = tx((conn) => {
+  return tx(async (conn) => {
     let balanceAfter: number | undefined;
 
     if (mode === "real" && userId) {
-      const existingActive = conn
+      const existingActive = await conn
         .prepare("SELECT id FROM HiLoSession WHERE userId = ? AND mode = 'real' AND status = 'active' LIMIT 1")
-        .get(userId) as { id: string } | undefined;
+        .get<{ id: string }>(userId);
       if (existingActive) {
         throw new ApiError(409, "ACTIVE_SESSION_EXISTS", "Finish or cash out your active Hi-Lo round first");
       }
-      const w = conn.prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?").get(userId) as
-        | { balance: number; lockedBalance: number }
-        | undefined;
+      const w = await conn
+        .prepare(forUpdate("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?"))
+        .get<{ balance: number; lockedBalance: number }>(userId);
       if (!w || w.balance - w.lockedBalance < betAmount) {
         throw new ApiError(400, "INSUFFICIENT_BALANCE", "Insufficient spendable ETB balance");
       }
-      postTransaction({
+      await postTransaction({
         type: "HILO_BET",
         referenceType: "hilo",
         referenceId: sessionId,
@@ -221,24 +218,23 @@ export async function startSession(
           { accountCode: HOUSE_REVENUE, direction: "CREDIT", amount: betAmount },
         ],
       });
-      const updatedW = conn.prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?").get(userId) as {
-        balance: number;
-        lockedBalance: number;
-      };
+      const updatedW = (await conn
+        .prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?")
+        .get<{ balance: number; lockedBalance: number }>(userId))!;
       balanceAfter = updatedW.balance - updatedW.lockedBalance;
     } else if (userId) {
-      const bal = ensureDemoBalance(userId);
+      const bal = await ensureDemoBalance(conn, userId);
       if (bal < betAmount) {
         throw new ApiError(400, "INSUFFICIENT_DEMO_BALANCE", "Insufficient demo balance — tap Reset Demo");
       }
-      conn
+      await conn
         .prepare("UPDATE DemoBalance SET balance = balance - ?, updatedAt = ? WHERE userId = ?")
         .run(betAmount, nowIso(), userId);
-      const updated = conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get(userId) as { balance: number };
+      const updated = (await conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(userId))!;
       balanceAfter = updated.balance;
     }
 
-    conn
+    await conn
       .prepare(
         `INSERT INTO HiLoSession
          (id, userId, mode, betAmount, currentRank, currentSuit, stepIndex, skipsUsed, multiplierBps, serverSeedHash, serverSeed, history, status)
@@ -256,17 +252,15 @@ export async function startSession(
         JSON.stringify(history),
       );
 
-    const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow;
+    const row = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(sessionId))!;
     return serializeSession(row, cfg, balanceAfter);
   });
-
-  return result;
 }
 
 export async function playStep(sessionId: string, userId: string | null, choice: HiLoChoice) {
   const cfg = await getHiLoConfig();
-  return tx((conn) => {
-    const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow | undefined;
+  return tx(async (conn) => {
+    const row = await conn.prepare(forUpdate("SELECT * FROM HiLoSession WHERE id = ?")).get<SessionRow>(sessionId);
     if (!row) throw new ApiError(404, "SESSION_NOT_FOUND", "Hi-Lo session not found");
     if (row.userId && row.userId !== userId) {
       throw new ApiError(403, "FORBIDDEN", "Session belongs to another player");
@@ -284,10 +278,10 @@ export async function playStep(sessionId: string, userId: string | null, choice:
       const nextSkip = row.skipsUsed + 1;
       const nextCard = deterministicCard(row.serverSeed, `${row.id}:step:${row.stepIndex}:skip:${nextSkip}`, false);
       history.push({ type: "skip", card: nextCard });
-      conn
+      await conn
         .prepare("UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, skipsUsed = ?, history = ? WHERE id = ?")
         .run(nextCard.rank, nextCard.suit, nextSkip, JSON.stringify(history), row.id);
-      const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
+      const updated = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(row.id))!;
       return { ...serializeSession(updated, cfg), stepOutcome: "skip" as const, drawnCard: nextCard };
     }
 
@@ -309,10 +303,10 @@ export async function playStep(sessionId: string, userId: string | null, choice:
       const nextStep = row.stepIndex + 1;
       const nextMultiplierBps = Math.round((row.multiplierBps * cfg.equalMultiplierBps) / 10000);
       history.push({ type: "equal", choice, multiplier: odds.equalMultiplier, card: nextCard });
-      conn
+      await conn
         .prepare("UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, stepIndex = ?, multiplierBps = ?, history = ? WHERE id = ?")
         .run(nextCard.rank, nextCard.suit, nextStep, nextMultiplierBps, JSON.stringify(history), row.id);
-      const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
+      const updated = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(row.id))!;
       return {
         ...serializeSession(updated, cfg),
         stepOutcome: "equal" as const,
@@ -326,31 +320,30 @@ export async function playStep(sessionId: string, userId: string | null, choice:
       const nextMultiplierBps = Math.round(row.multiplierBps * stepMult);
       const nextStep = row.stepIndex + 1;
       history.push({ type: "win", choice, multiplier: stepMult, card: nextCard });
-      conn
+      await conn
         .prepare(
           "UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, stepIndex = ?, multiplierBps = ?, history = ? WHERE id = ?",
         )
         .run(nextCard.rank, nextCard.suit, nextStep, nextMultiplierBps, JSON.stringify(history), row.id);
-      const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
+      const updated = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(row.id))!;
       return { ...serializeSession(updated, cfg), stepOutcome: "win" as const, stepMultiplier: stepMult, drawnCard: nextCard };
     }
 
-    // Loss
     history.push({ type: "loss", choice, multiplier: 0, card: nextCard });
-    conn
+    await conn
       .prepare(
         "UPDATE HiLoSession SET currentRank = ?, currentSuit = ?, stepIndex = ?, status = 'lost', payoutAmount = 0, history = ?, settledAt = ? WHERE id = ?",
       )
       .run(nextCard.rank, nextCard.suit, row.stepIndex + 1, JSON.stringify(history), nowIso(), row.id);
-    const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
+    const updated = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(row.id))!;
     return { ...serializeSession(updated, cfg), stepOutcome: "loss" as const, stepMultiplier: 0, drawnCard: nextCard };
   });
 }
 
 export async function cashoutSession(sessionId: string, userId: string | null) {
   const cfg = await getHiLoConfig();
-  return tx((conn) => {
-    const row = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(sessionId) as unknown as SessionRow | undefined;
+  return tx(async (conn) => {
+    const row = await conn.prepare(forUpdate("SELECT * FROM HiLoSession WHERE id = ?")).get<SessionRow>(sessionId);
     if (!row) throw new ApiError(404, "SESSION_NOT_FOUND", "Hi-Lo session not found");
     if (row.userId && row.userId !== userId) {
       throw new ApiError(403, "FORBIDDEN", "Session belongs to another player");
@@ -366,7 +359,7 @@ export async function cashoutSession(sessionId: string, userId: string | null) {
     let balanceAfter: number | undefined;
 
     if (row.mode === "real" && row.userId) {
-      postTransaction({
+      await postTransaction({
         type: "HILO_WIN",
         referenceType: "hilo",
         referenceId: row.id,
@@ -376,54 +369,49 @@ export async function cashoutSession(sessionId: string, userId: string | null) {
           { accountCode: userAccountCode(row.userId), direction: "CREDIT", amount: payout },
         ],
       });
-      const w = getWalletSync(conn, row.userId);
+      const w = (await conn
+        .prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?")
+        .get<{ balance: number; lockedBalance: number }>(row.userId))!;
       balanceAfter = w.balance - w.lockedBalance;
     } else if (row.userId) {
-      ensureDemoBalance(row.userId);
-      conn
+      await ensureDemoBalance(conn, row.userId);
+      await conn
         .prepare("UPDATE DemoBalance SET balance = balance + ?, updatedAt = ? WHERE userId = ?")
         .run(payout, nowIso(), row.userId);
-      const d = conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get(row.userId) as { balance: number };
+      const d = (await conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(row.userId))!;
       balanceAfter = d.balance;
     }
 
-    conn
+    await conn
       .prepare("UPDATE HiLoSession SET status = 'cashed_out', payoutAmount = ?, settledAt = ? WHERE id = ?")
       .run(payout, nowIso(), row.id);
 
-    const updated = conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get(row.id) as unknown as SessionRow;
+    const updated = (await conn.prepare("SELECT * FROM HiLoSession WHERE id = ?").get<SessionRow>(row.id))!;
     return serializeSession(updated, cfg, balanceAfter);
   });
-}
-
-function getWalletSync(conn: ReturnType<typeof db>, userId: string) {
-  return conn.prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?").get(userId) as {
-    balance: number;
-    lockedBalance: number;
-  };
 }
 
 export async function getActiveSession(userId: string, mode?: HiLoMode) {
   const cfg = await getHiLoConfig();
   const row = mode
-    ? (db()
+    ? await db()
         .prepare("SELECT * FROM HiLoSession WHERE userId = ? AND mode = ? AND status = 'active' ORDER BY createdAt DESC LIMIT 1")
-        .get(userId, mode) as unknown as SessionRow | undefined)
-    : (db()
+        .get<SessionRow>(userId, mode)
+    : await db()
         .prepare("SELECT * FROM HiLoSession WHERE userId = ? AND status = 'active' ORDER BY createdAt DESC LIMIT 1")
-        .get(userId) as unknown as SessionRow | undefined);
+        .get<SessionRow>(userId);
   if (!row) return null;
   if (row.mode === "real") {
     const w = await getWallet(userId);
     return serializeSession(row, cfg, w.balance - w.lockedBalance);
   }
-  return serializeSession(row, cfg, ensureDemoBalance(userId));
+  return serializeSession(row, cfg, await ensureDemoBalance(db(), userId));
 }
 
 export async function getRecentHistory(userId: string, limit = 15) {
   const cfg = await getHiLoConfig();
-  const rows = db()
+  const rows = await db()
     .prepare("SELECT * FROM HiLoSession WHERE userId = ? AND status != 'active' ORDER BY settledAt DESC LIMIT ?")
-    .all(userId, limit) as unknown as SessionRow[];
+    .all<SessionRow>(userId, limit);
   return rows.map((r) => serializeSession(r, cfg));
 }

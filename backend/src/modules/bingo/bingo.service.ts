@@ -154,7 +154,7 @@ interface RoundRow {
 }
 
 export async function createRound(templateId: string) {
-  const template = db().prepare("SELECT * FROM BingoRoomTemplate WHERE id = ?").get(templateId) as TemplateRow | undefined;
+  const template = await db().prepare("SELECT * FROM BingoRoomTemplate WHERE id = ?").get<TemplateRow>(templateId);
   if (!template || !template.isActive) {
     throw new ApiError(404, "ROOM_NOT_FOUND", "Room template not found or inactive");
   }
@@ -174,7 +174,7 @@ export async function createRound(templateId: string) {
   const id = newId();
   const startsAt = new Date(Date.now() + template.lobbyCountdownSec * 1000).toISOString();
 
-  db()
+  await db()
     .prepare(
       `INSERT INTO BingoRound
        (id, templateId, status, settingsSnapshot, serverSeedHash, serverSeed, drawnNumbers, pool, playerCount, startsAt)
@@ -182,11 +182,11 @@ export async function createRound(templateId: string) {
     )
     .run(id, templateId, JSON.stringify(snapshot), hash, seed, startsAt);
 
-  db()
+  await db()
     .prepare("INSERT OR IGNORE INTO LedgerAccount (id, code, type, name) VALUES (?, ?, 'pool', ?)")
     .run(newId(), roundPoolCode(id), `Round pool ${id}`);
 
-  return db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(id) as unknown as RoundRow;
+  return (await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(id))!;
 }
 
 export async function buyCards(
@@ -196,7 +196,7 @@ export async function buyCards(
   idempotencyKey: string,
   requestedCardNumbers?: number[],
 ) {
-  const round = db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(roundId) as RoundRow | undefined;
+  const round = await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(roundId);
   if (!round) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
   if (round.status !== "lobby") throw new ApiError(400, "ROUND_NOT_LOBBY", "Cards can only be bought in lobby");
 
@@ -206,16 +206,16 @@ export async function buyCards(
   if (effectiveCount < 1 || effectiveCount > snapshot.maxCardsPerPlayer) {
     throw new ApiError(400, "INVALID_COUNT", `Count must be 1-${snapshot.maxCardsPerPlayer}`);
   }
-  const cntRow = db()
+  const cntRow = (await db()
     .prepare("SELECT COUNT(*) AS cnt FROM BingoCard WHERE roundId = ? AND userId = ?")
-    .get(roundId, userId) as { cnt: number };
-  if (cntRow.cnt + effectiveCount > snapshot.maxCardsPerPlayer) {
+    .get<{ cnt: number }>(roundId, userId))!;
+  if (Number(cntRow.cnt) + effectiveCount > snapshot.maxCardsPerPlayer) {
     throw new ApiError(400, "CARD_LIMIT", "Card limit exceeded for this round");
   }
 
-  const existingRows = db()
+  const existingRows = await db()
     .prepare("SELECT cardNumber FROM BingoCard WHERE roundId = ? AND cardNumber IS NOT NULL")
-    .all(roundId) as Array<{ cardNumber: number }>;
+    .all<{ cardNumber: number }>(roundId);
   const taken = new Set(existingRows.map((r) => r.cardNumber));
 
   let assignedNumbers: number[] = [];
@@ -264,32 +264,32 @@ export async function buyCards(
     const grid = generateCardForSlot(roundId, cardNum);
     const id = newId();
     const numbers = JSON.stringify(grid);
-    db()
+    await db()
       .prepare("INSERT INTO BingoCard (id, roundId, userId, cardNumber, numbers) VALUES (?, ?, ?, ?, ?)")
       .run(id, roundId, userId, cardNum, numbers);
     cards.push(
-      db().prepare("SELECT * FROM BingoCard WHERE id = ?").get(id) as {
+      (await db().prepare("SELECT * FROM BingoCard WHERE id = ?").get<{
         id: string;
         cardNumber: number;
         numbers: string;
         userId: string;
-      },
+      }>(id))!,
     );
   }
 
-  const players = db()
+  const players = (await db()
     .prepare("SELECT COUNT(DISTINCT userId) AS cnt FROM BingoCard WHERE roundId = ?")
-    .get(roundId) as { cnt: number };
+    .get<{ cnt: number }>(roundId))!;
 
-  db()
+  await db()
     .prepare("UPDATE BingoRound SET pool = pool + ?, playerCount = ?, updatedAt = ? WHERE id = ?")
-    .run(total, players.cnt, nowIso(), roundId);
+    .run(total, Number(players.cnt), nowIso(), roundId);
 
   return cards;
 }
 
 export async function startDrawing(roundId: string) {
-  const round = db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(roundId) as RoundRow | undefined;
+  const round = await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(roundId);
   if (!round) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
   if (round.status !== "lobby") throw new ApiError(400, "INVALID_STATE", "Round is not in lobby");
   const snapshot = JSON.parse(round.settingsSnapshot) as { minPlayers: number };
@@ -297,16 +297,16 @@ export async function startDrawing(roundId: string) {
     await cancelAndRefund(roundId);
     throw new ApiError(400, "MIN_PLAYERS_NOT_REACHED", "Minimum players not reached — round cancelled and refunded");
   }
-  db()
+  await db()
     .prepare("UPDATE BingoRound SET status = 'drawing', startsAt = ?, updatedAt = ? WHERE id = ?")
     .run(nowIso(), nowIso(), roundId);
 }
 
 export async function cancelAndRefund(roundId: string) {
-  const round = db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(roundId) as RoundRow | undefined;
+  const round = await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(roundId);
   if (!round || round.status === "cancelled") return;
   const snapshot = JSON.parse(round.settingsSnapshot) as { ticketPrice: number };
-  const cards = db().prepare("SELECT userId FROM BingoCard WHERE roundId = ?").all(roundId) as { userId: string }[];
+  const cards = await db().prepare("SELECT userId FROM BingoCard WHERE roundId = ?").all<{ userId: string }>(roundId);
   const byUser = new Map<string, number>();
   for (const c of cards) byUser.set(c.userId, (byUser.get(c.userId) ?? 0) + 1);
   for (const [userId, n] of byUser) {
@@ -323,11 +323,11 @@ export async function cancelAndRefund(roundId: string) {
       ],
     });
   }
-  db().prepare("UPDATE BingoRound SET status = 'cancelled', pool = 0, updatedAt = ? WHERE id = ?").run(nowIso(), roundId);
+  await db().prepare("UPDATE BingoRound SET status = 'cancelled', pool = 0, updatedAt = ? WHERE id = ?").run(nowIso(), roundId);
 }
 
 export async function drawNext(roundId: string, emit?: (event: string, payload: unknown) => void) {
-  const round = db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(roundId) as RoundRow | undefined;
+  const round = await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(roundId);
   if (!round || round.status !== "drawing") return null;
   const drawn: number[] = JSON.parse(round.drawnNumbers);
   if (drawn.length >= 75) {
@@ -340,10 +340,10 @@ export async function drawNext(roundId: string, emit?: (event: string, payload: 
   const nextDrawn = [...drawn, ball];
   const drawIndex = nextDrawn.length;
 
-  db()
+  await db()
     .prepare("INSERT INTO BingoDraw (id, roundId, drawIndex, ballNumber) VALUES (?, ?, ?, ?)")
     .run(newId(), roundId, drawIndex, ball);
-  db()
+  await db()
     .prepare("UPDATE BingoRound SET drawnNumbers = ?, currentBall = ?, updatedAt = ? WHERE id = ?")
     .run(JSON.stringify(nextDrawn), ball, nowIso(), roundId);
 
@@ -351,15 +351,14 @@ export async function drawNext(roundId: string, emit?: (event: string, payload: 
 
   const snapshot = JSON.parse(round.settingsSnapshot) as { stages: BingoStage[] };
   const drawnSet = new Set(nextDrawn);
-  const cards = db().prepare("SELECT * FROM BingoCard WHERE roundId = ?").all(roundId) as Array<{
+  const cards = await db().prepare("SELECT * FROM BingoCard WHERE roundId = ?").all<{
     id: string;
     userId: string;
     numbers: string;
     isWinner: number;
     winningStage: string | null;
-  }>;
+  }>(roundId);
 
-  // Determine which stages haven't been won yet (first draw index where a stage hits wins that stage).
   const alreadyWonStages = new Set(cards.filter((c) => c.isWinner).map((c) => c.winningStage));
   for (const stage of snapshot.stages) {
     if (alreadyWonStages.has(stage.name)) continue;
@@ -367,7 +366,7 @@ export async function drawNext(roundId: string, emit?: (event: string, payload: 
       if (card.isWinner) continue;
       const grid = JSON.parse(card.numbers) as (number | null)[][];
       if (checkWin(grid, drawnSet, stage.name)) {
-        db()
+        await db()
           .prepare("UPDATE BingoCard SET isWinner = 1, winningStage = ? WHERE id = ?")
           .run(stage.name, card.id);
         card.isWinner = 1;
@@ -386,7 +385,7 @@ export async function drawNext(roundId: string, emit?: (event: string, payload: 
 }
 
 export async function settleRound(roundId: string, emit?: (event: string, payload: unknown) => void) {
-  const round = db().prepare("SELECT * FROM BingoRound WHERE id = ?").get(roundId) as RoundRow | undefined;
+  const round = await db().prepare("SELECT * FROM BingoRound WHERE id = ?").get<RoundRow>(roundId);
   if (!round || round.status === "settled") return;
 
   const snapshot = JSON.parse(round.settingsSnapshot) as {
@@ -394,12 +393,12 @@ export async function settleRound(roundId: string, emit?: (event: string, payloa
     houseBps: number;
     stages: BingoStage[];
   };
-  const cards = db().prepare("SELECT * FROM BingoCard WHERE roundId = ?").all(roundId) as Array<{
+  const cards = await db().prepare("SELECT * FROM BingoCard WHERE roundId = ?").all<{
     id: string;
     userId: string;
     isWinner: number;
     winningStage: string | null;
-  }>;
+  }>(roundId);
   const winners = cards.filter((c) => c.isWinner);
   const winnersPerStage: Record<string, number> = {};
   for (const w of winners) {
@@ -431,7 +430,7 @@ export async function settleRound(roundId: string, emit?: (event: string, payloa
           { accountCode: userAccountCode(w.userId), direction: "CREDIT", amount: prize },
         ],
       });
-      db()
+      await db()
         .prepare("INSERT INTO BingoWinner (id, roundId, cardId, userId, stage, prize) VALUES (?, ?, ?, ?, ?, ?)")
         .run(newId(), roundId, w.id, w.userId, stage.name, prize);
     }
@@ -462,7 +461,7 @@ export async function settleRound(roundId: string, emit?: (event: string, payloa
     });
   }
 
-  db()
+  await db()
     .prepare("UPDATE BingoRound SET status = 'settled', endsAt = ?, pool = 0, updatedAt = ? WHERE id = ?")
     .run(nowIso(), nowIso(), roundId);
 

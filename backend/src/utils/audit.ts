@@ -1,8 +1,15 @@
 import crypto from "node:crypto";
 import type { Request } from "express";
-import { db, newId, nowIso } from "../db";
+import { db, newId } from "../db";
 
 export type ActorType = "user" | "staff" | "system";
+
+let lastAuditMs = 0;
+function nextAuditIso(): string {
+  const now = Date.now();
+  lastAuditMs = now > lastAuditMs ? now : lastAuditMs + 1;
+  return new Date(lastAuditMs).toISOString();
+}
 
 function computeAuditHash(payload: {
   prevHash: string;
@@ -45,12 +52,12 @@ export async function audit(params: {
   try {
     const conn = db();
     const id = newId();
-    const createdAt = nowIso();
+    const createdAt = nextAuditIso();
     const beforeStr = params.before !== undefined ? JSON.stringify(params.before) : null;
     const afterStr = params.after !== undefined ? JSON.stringify(params.after) : null;
-    const last = conn
-      .prepare("SELECT entryHash FROM AuditLog WHERE entryHash IS NOT NULL ORDER BY rowid DESC LIMIT 1")
-      .get() as { entryHash: string } | undefined;
+    const last = await conn
+      .prepare("SELECT entryHash FROM AuditLog WHERE entryHash IS NOT NULL ORDER BY createdAt DESC, id DESC LIMIT 1")
+      .get<{ entryHash: string }>();
     const prevHash = last?.entryHash ?? "GENESIS";
     const entryHash = computeAuditHash({
       prevHash,
@@ -65,9 +72,9 @@ export async function audit(params: {
       createdAt,
     });
 
-    conn
+    await conn
       .prepare(
-        `INSERT INTO AuditLog (id, actorType, actorId, action, entityType, entityId, before, after, ip, userAgent, requestId, prevHash, entryHash, createdAt)
+        `INSERT INTO AuditLog (id, actorType, actorId, action, entityType, entityId, \`before\`, \`after\`, ip, userAgent, requestId, prevHash, entryHash, createdAt)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -91,31 +98,31 @@ export async function audit(params: {
   }
 }
 
-export function verifyAuditChain(limit = 5000): {
+export async function verifyAuditChain(limit = 5000): Promise<{
   valid: boolean;
   checked: number;
   legacyUnchained: number;
   brokenAtId?: string;
   reason?: string;
-} {
-  const rows = db()
+}> {
+  const rows = await db()
     .prepare(
-      `SELECT id, actorType, actorId, action, entityType, entityId, before, after, prevHash, entryHash, createdAt
-       FROM AuditLog ORDER BY rowid ASC LIMIT ?`,
+      `SELECT id, actorType, actorId, action, entityType, entityId, \`before\`, \`after\`, prevHash, entryHash, createdAt
+       FROM AuditLog ORDER BY createdAt ASC, id ASC LIMIT ?`,
     )
-    .all(limit) as Array<{
-    id: string;
-    actorType: string;
-    actorId: string | null;
-    action: string;
-    entityType: string | null;
-    entityId: string | null;
-    before: string | null;
-    after: string | null;
-    prevHash: string | null;
-    entryHash: string | null;
-    createdAt: string;
-  }>;
+    .all<{
+      id: string;
+      actorType: string;
+      actorId: string | null;
+      action: string;
+      entityType: string | null;
+      entityId: string | null;
+      before: string | null;
+      after: string | null;
+      prevHash: string | null;
+      entryHash: string | null;
+      createdAt: string;
+    }>(limit);
 
   let expectedPrev = "GENESIS";
   let checked = 0;
