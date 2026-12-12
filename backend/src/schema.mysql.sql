@@ -520,6 +520,136 @@ CREATE TABLE IF NOT EXISTS Lucky50Ticket (
   CONSTRAINT fk_l50t_user FOREIGN KEY (userId) REFERENCES User(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS CrashRoomTemplate (
+  id VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(191) NOT NULL UNIQUE,
+  minBet BIGINT NOT NULL,
+  maxBet BIGINT NOT NULL,
+  bettingWindowSec INT NOT NULL DEFAULT 6,
+  maxMultiplierBps INT NOT NULL DEFAULT 1000000,
+  isActive TINYINT(1) NOT NULL DEFAULT 1,
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  updatedAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  CONSTRAINT chk_crash_minbet CHECK (minBet > 0),
+  CONSTRAINT chk_crash_maxbet CHECK (maxBet >= minBet)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS CrashRound (
+  id VARCHAR(64) PRIMARY KEY,
+  templateId VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'betting',
+  serverSeedHash VARCHAR(128) NOT NULL,
+  serverSeed VARCHAR(128),
+  crashPointBps INT NOT NULL,
+  currentMultiplierBps INT NOT NULL DEFAULT 10000,
+  bettingEndsAt VARCHAR(40) NOT NULL,
+  startedAt VARCHAR(40),
+  crashedAt VARCHAR(40),
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  updatedAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  CONSTRAINT chk_crash_status CHECK (status IN ('betting', 'flying', 'crashed')),
+  CONSTRAINT fk_crash_tpl FOREIGN KEY (templateId) REFERENCES CrashRoomTemplate(id),
+  INDEX idx_crash_round_tpl_status (templateId, status, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS CrashBet (
+  id VARCHAR(64) PRIMARY KEY,
+  roundId VARCHAR(64) NOT NULL,
+  userId VARCHAR(64),
+  mode VARCHAR(16) NOT NULL,
+  betAmount BIGINT NOT NULL,
+  autoCashoutBps INT,
+  cashoutMultiplierBps INT,
+  payoutAmount BIGINT NOT NULL DEFAULT 0,
+  status VARCHAR(32) NOT NULL DEFAULT 'active',
+  idempotencyKey VARCHAR(191) UNIQUE,
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  settledAt VARCHAR(40),
+  CONSTRAINT chk_cb_mode CHECK (mode IN ('demo', 'real')),
+  CONSTRAINT chk_cb_amt CHECK (betAmount > 0),
+  CONSTRAINT chk_cb_status CHECK (status IN ('active', 'cashed_out', 'lost')),
+  CONSTRAINT fk_cb_round FOREIGN KEY (roundId) REFERENCES CrashRound(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cb_user FOREIGN KEY (userId) REFERENCES User(id) ON DELETE SET NULL,
+  INDEX idx_crash_bet_round_status (roundId, status),
+  INDEX idx_crash_bet_user (userId, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS MinesSession (
+  id VARCHAR(64) PRIMARY KEY,
+  userId VARCHAR(64),
+  mode VARCHAR(16) NOT NULL,
+  betAmount BIGINT NOT NULL,
+  mineCount INT NOT NULL,
+  minePositions LONGTEXT NOT NULL,
+  revealedTiles LONGTEXT NOT NULL,
+  multiplierBps INT NOT NULL DEFAULT 10000,
+  serverSeedHash VARCHAR(128) NOT NULL,
+  serverSeed VARCHAR(128) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'active',
+  payoutAmount BIGINT NOT NULL DEFAULT 0,
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  settledAt VARCHAR(40),
+  CONSTRAINT chk_mines_mode CHECK (mode IN ('demo', 'real')),
+  CONSTRAINT chk_mines_amt CHECK (betAmount > 0),
+  CONSTRAINT chk_mines_cnt CHECK (mineCount >= 1 AND mineCount <= 24),
+  CONSTRAINT chk_mines_status CHECK (status IN ('active', 'cashed_out', 'lost')),
+  CONSTRAINT fk_mines_user FOREIGN KEY (userId) REFERENCES User(id) ON DELETE SET NULL,
+  INDEX idx_mines_user_status (userId, status),
+  INDEX idx_mines_mode_status (mode, status, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS KenoRoomTemplate (
+  id VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(191) NOT NULL UNIQUE,
+  minBet BIGINT NOT NULL,
+  maxBet BIGINT NOT NULL,
+  drawIntervalSec INT NOT NULL DEFAULT 30,
+  isActive TINYINT(1) NOT NULL DEFAULT 1,
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  updatedAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  CONSTRAINT chk_keno_minbet CHECK (minBet > 0),
+  CONSTRAINT chk_keno_maxbet CHECK (maxBet >= minBet)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS KenoRound (
+  id VARCHAR(64) PRIMARY KEY,
+  templateId VARCHAR(64) NOT NULL,
+  status VARCHAR(32) NOT NULL DEFAULT 'open',
+  serverSeedHash VARCHAR(128) NOT NULL,
+  serverSeed VARCHAR(128),
+  drawnNumbers LONGTEXT NOT NULL,
+  drawsAt VARCHAR(40) NOT NULL,
+  settledAt VARCHAR(40),
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  updatedAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  CONSTRAINT chk_keno_status CHECK (status IN ('open', 'settled')),
+  CONSTRAINT fk_keno_tpl FOREIGN KEY (templateId) REFERENCES KenoRoomTemplate(id),
+  INDEX idx_keno_round_tpl_status (templateId, status, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS KenoTicket (
+  id VARCHAR(64) PRIMARY KEY,
+  roundId VARCHAR(64) NOT NULL,
+  userId VARCHAR(64),
+  mode VARCHAR(16) NOT NULL,
+  betAmount BIGINT NOT NULL,
+  picks LONGTEXT NOT NULL,
+  matchesCount INT NOT NULL DEFAULT 0,
+  multiplierBps INT NOT NULL DEFAULT 0,
+  payoutAmount BIGINT NOT NULL DEFAULT 0,
+  status VARCHAR(32) NOT NULL DEFAULT 'pending',
+  idempotencyKey VARCHAR(191) UNIQUE,
+  createdAt VARCHAR(40) NOT NULL DEFAULT (CONCAT(DATE_FORMAT(UTC_TIMESTAMP(3), '%Y-%m-%dT%H:%i:%s.'), LPAD(MICROSECOND(UTC_TIMESTAMP(3)) DIV 1000, 3, '0'), 'Z')),
+  settledAt VARCHAR(40),
+  CONSTRAINT chk_kt_mode CHECK (mode IN ('demo', 'real')),
+  CONSTRAINT chk_kt_amt CHECK (betAmount > 0),
+  CONSTRAINT chk_kt_status CHECK (status IN ('pending', 'won', 'lost')),
+  CONSTRAINT fk_kt_round FOREIGN KEY (roundId) REFERENCES KenoRound(id) ON DELETE CASCADE,
+  CONSTRAINT fk_kt_user FOREIGN KEY (userId) REFERENCES User(id) ON DELETE SET NULL,
+  INDEX idx_keno_ticket_round (roundId, status),
+  INDEX idx_keno_ticket_user (userId, createdAt)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Append-only tamper protection triggers (MySQL 8+)
 DROP TRIGGER IF EXISTS trg_ledger_entry_no_update;
 CREATE TRIGGER trg_ledger_entry_no_update BEFORE UPDATE ON LedgerEntry FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'LedgerEntry is append-only';

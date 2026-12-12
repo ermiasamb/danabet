@@ -8,6 +8,9 @@ import { BingoHall } from "@/components/BingoHall";
 import { DemoSlot } from "@/components/DemoSlot";
 import { HiLoGame } from "@/components/HiLoGame";
 import { Lucky50Hall } from "@/components/Lucky50Hall";
+import { CrashGame } from "@/components/CrashGame";
+import { MinesGame } from "@/components/MinesGame";
+import { KenoGame } from "@/components/KenoGame";
 import { WalletPanel } from "@/components/WalletPanel";
 import {
   WingedGoldCrest,
@@ -15,6 +18,9 @@ import {
   Slot777NavIcon,
   HiLoNavIcon,
   Lucky50NavIcon,
+  CrashJetNavIcon,
+  MinesBombNavIcon,
+  KenoGridNavIcon,
   GiftPromoNavIcon,
   WalletPlusDepositIcon,
   TelebirrIcon,
@@ -26,7 +32,7 @@ import {
   FlagET,
 } from "@/components/NavIcons";
 
-type Tab = "bingo" | "slot" | "hilo" | "lucky50" | "wallet" | "account";
+type Tab = "bingo" | "slot" | "crash" | "mines" | "keno" | "hilo" | "lucky50" | "wallet" | "account";
 
 interface UserProfile {
   id: string;
@@ -186,9 +192,9 @@ export default function DanabetHome() {
 
   const navItems: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: "bingo", label: t(locale, "navBingo"), icon: <Sparkles className="w-4 h-4" /> },
-    { id: "slot", label: t(locale, "navSlot"), icon: <Gamepad2 className="w-4 h-4" /> },
-    { id: "hilo", label: "Hi-Lo", icon: <ArrowUpDown className="w-4 h-4" /> },
-    { id: "lucky50", label: "Lucky 50", icon: <Dices className="w-4 h-4" /> },
+    { id: "crash", label: "Crash", icon: <Zap className="w-4 h-4" /> },
+    { id: "mines", label: "Mines", icon: <Gamepad2 className="w-4 h-4" /> },
+    { id: "keno", label: "Keno", icon: <Dices className="w-4 h-4" /> },
     { id: "wallet", label: t(locale, "navWallet"), icon: <Wallet className="w-4 h-4" /> },
   ];
 
@@ -332,7 +338,7 @@ export default function DanabetHome() {
                   setMoreOpen(false);
                   setTab("lucky50");
                 }}
-                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
                   tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-emerald-300"
                 }`}
               >
@@ -343,13 +349,52 @@ export default function DanabetHome() {
               <button
                 onClick={() => {
                   setMoreOpen(false);
+                  setTab("crash");
+                }}
+                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                  tab === "crash" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
+                }`}
+              >
+                <CrashJetNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
+                <span>CRASH</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setMoreOpen(false);
+                  setTab("mines");
+                }}
+                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                  tab === "mines" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-emerald-300"
+                }`}
+              >
+                <MinesBombNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
+                <span>MINES</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setMoreOpen(false);
+                  setTab("keno");
+                }}
+                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
+                  tab === "keno" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
+                }`}
+              >
+                <KenoGridNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
+                <span>KENO</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setMoreOpen(false);
                   setPromoOpen(true);
                 }}
-                className="px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-amber-300 transition whitespace-nowrap"
+                className="px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-amber-300 transition whitespace-nowrap"
               >
                 <GiftPromoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span className="hidden lg:inline">PROMOTIONS</span>
-                <span className="lg:hidden">PROMO</span>
+                <span className="hidden xl:inline">PROMOTIONS</span>
+                <span className="xl:hidden">PROMO</span>
               </button>
 
               <div className="relative flex items-stretch">
@@ -437,13 +482,43 @@ export default function DanabetHome() {
               </button>
               <button
                 onClick={() => setTab("lucky50")}
-                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
                   tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
                 }`}
                 title="Lucky 50"
               >
-                <Lucky50NavIcon className="w-5 h-5 shrink-0" />
+                <Lucky50NavIcon className="w-4 h-4 shrink-0" />
                 <span className="sr-only">LUCKY 50</span>
+              </button>
+              <button
+                onClick={() => setTab("crash")}
+                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                  tab === "crash" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
+                }`}
+                title="Crash"
+              >
+                <CrashJetNavIcon className="w-4 h-4 shrink-0" />
+                <span className="sr-only">CRASH</span>
+              </button>
+              <button
+                onClick={() => setTab("mines")}
+                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                  tab === "mines" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
+                }`}
+                title="Mines"
+              >
+                <MinesBombNavIcon className="w-4 h-4 shrink-0" />
+                <span className="sr-only">MINES</span>
+              </button>
+              <button
+                onClick={() => setTab("keno")}
+                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
+                  tab === "keno" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
+                }`}
+                title="Keno"
+              >
+                <KenoGridNavIcon className="w-4 h-4 shrink-0" />
+                <span className="sr-only">KENO</span>
               </button>
               <button
                 onClick={() => setPromoOpen(true)}
@@ -600,6 +675,42 @@ export default function DanabetHome() {
             locale={locale}
             token={token}
             walletSpendable={wallet?.spendable ?? 0}
+            onWalletRefresh={() => refreshProfile()}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onToast={showToast}
+          />
+        )}
+        {tab === "crash" && (
+          <CrashGame
+            locale={locale}
+            token={token}
+            walletSpendable={wallet?.spendable ?? 0}
+            demoBalance={demoBalance}
+            onDemoBalanceUpdate={setDemoBalance}
+            onWalletRefresh={() => refreshProfile()}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onToast={showToast}
+          />
+        )}
+        {tab === "mines" && (
+          <MinesGame
+            locale={locale}
+            token={token}
+            walletSpendable={wallet?.spendable ?? 0}
+            demoBalance={demoBalance}
+            onDemoBalanceUpdate={setDemoBalance}
+            onWalletRefresh={() => refreshProfile()}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onToast={showToast}
+          />
+        )}
+        {tab === "keno" && (
+          <KenoGame
+            locale={locale}
+            token={token}
+            walletSpendable={wallet?.spendable ?? 0}
+            demoBalance={demoBalance}
+            onDemoBalanceUpdate={setDemoBalance}
             onWalletRefresh={() => refreshProfile()}
             onRequireAuth={() => setAuthModalOpen(true)}
             onToast={showToast}
@@ -932,6 +1043,21 @@ export default function DanabetHome() {
                 <li>
                   <button onClick={() => setTab("lucky50")} className="hover:text-[#F5B82E] transition">
                     Lucky 50 Rooms (60% / 20% / 20%)
+                  </button>
+                </li>
+                <li>
+                  <button onClick={() => setTab("crash")} className="hover:text-[#F5B82E] transition">
+                    Addis Jet Crash (Multi-Room)
+                  </button>
+                </li>
+                <li>
+                  <button onClick={() => setTab("mines")} className="hover:text-[#F5B82E] transition">
+                    Danabet Mines (5×5 Gems)
+                  </button>
+                </li>
+                <li>
+                  <button onClick={() => setTab("keno")} className="hover:text-[#F5B82E] transition">
+                    Quick Draw Keno (1–80)
                   </button>
                 </li>
                 <li>

@@ -507,3 +507,113 @@ CREATE INDEX IF NOT EXISTS idx_risk_created ON RiskEvent(createdAt);
 CREATE INDEX IF NOT EXISTS idx_risk_user_created ON RiskEvent(userId, createdAt);
 CREATE INDEX IF NOT EXISTS idx_hilo_mode_status ON HiLoSession(mode, status, createdAt);
 CREATE INDEX IF NOT EXISTS idx_lucky50_round_status ON Lucky50Round(status, createdAt);
+
+-- ---------- Crash ("Addis Jet") ----------
+CREATE TABLE IF NOT EXISTS CrashRoomTemplate (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  minBet INTEGER NOT NULL CHECK (minBet > 0),
+  maxBet INTEGER NOT NULL CHECK (maxBet >= minBet),
+  bettingWindowSec INTEGER NOT NULL DEFAULT 6,
+  maxMultiplierBps INTEGER NOT NULL DEFAULT 1000000,
+  isActive INTEGER NOT NULL DEFAULT 1,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS CrashRound (
+  id TEXT PRIMARY KEY,
+  templateId TEXT NOT NULL REFERENCES CrashRoomTemplate(id),
+  status TEXT NOT NULL DEFAULT 'betting' CHECK (status IN ('betting', 'flying', 'crashed')),
+  serverSeedHash TEXT NOT NULL,
+  serverSeed TEXT,
+  crashPointBps INTEGER NOT NULL,
+  currentMultiplierBps INTEGER NOT NULL DEFAULT 10000,
+  bettingEndsAt TEXT NOT NULL,
+  startedAt TEXT,
+  crashedAt TEXT,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_crash_round_tpl_status ON CrashRound(templateId, status, createdAt);
+
+CREATE TABLE IF NOT EXISTS CrashBet (
+  id TEXT PRIMARY KEY,
+  roundId TEXT NOT NULL REFERENCES CrashRound(id) ON DELETE CASCADE,
+  userId TEXT REFERENCES User(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('demo', 'real')),
+  betAmount INTEGER NOT NULL CHECK (betAmount > 0),
+  autoCashoutBps INTEGER,
+  cashoutMultiplierBps INTEGER,
+  payoutAmount INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cashed_out', 'lost')),
+  idempotencyKey TEXT UNIQUE,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  settledAt TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crash_bet_round_status ON CrashBet(roundId, status);
+CREATE INDEX IF NOT EXISTS idx_crash_bet_user ON CrashBet(userId, createdAt);
+
+-- ---------- Mines (5x5 Grid) ----------
+CREATE TABLE IF NOT EXISTS MinesSession (
+  id TEXT PRIMARY KEY,
+  userId TEXT REFERENCES User(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('demo', 'real')),
+  betAmount INTEGER NOT NULL CHECK (betAmount > 0),
+  mineCount INTEGER NOT NULL CHECK (mineCount >= 1 AND mineCount <= 24),
+  minePositions TEXT NOT NULL,
+  revealedTiles TEXT NOT NULL DEFAULT '[]',
+  multiplierBps INTEGER NOT NULL DEFAULT 10000,
+  serverSeedHash TEXT NOT NULL,
+  serverSeed TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cashed_out', 'lost')),
+  payoutAmount INTEGER NOT NULL DEFAULT 0,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  settledAt TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_mines_user_status ON MinesSession(userId, status);
+CREATE INDEX IF NOT EXISTS idx_mines_mode_status ON MinesSession(mode, status, createdAt);
+
+-- ---------- Keno (1-80 Multi-Room Draw) ----------
+CREATE TABLE IF NOT EXISTS KenoRoomTemplate (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  minBet INTEGER NOT NULL CHECK (minBet > 0),
+  maxBet INTEGER NOT NULL CHECK (maxBet >= minBet),
+  drawIntervalSec INTEGER NOT NULL DEFAULT 30,
+  isActive INTEGER NOT NULL DEFAULT 1,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS KenoRound (
+  id TEXT PRIMARY KEY,
+  templateId TEXT NOT NULL REFERENCES KenoRoomTemplate(id),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'settled')),
+  serverSeedHash TEXT NOT NULL,
+  serverSeed TEXT,
+  drawnNumbers TEXT NOT NULL DEFAULT '[]',
+  drawsAt TEXT NOT NULL,
+  settledAt TEXT,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  updatedAt TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_keno_round_tpl_status ON KenoRound(templateId, status, createdAt);
+
+CREATE TABLE IF NOT EXISTS KenoTicket (
+  id TEXT PRIMARY KEY,
+  roundId TEXT NOT NULL REFERENCES KenoRound(id) ON DELETE CASCADE,
+  userId TEXT REFERENCES User(id) ON DELETE SET NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('demo', 'real')),
+  betAmount INTEGER NOT NULL CHECK (betAmount > 0),
+  picks TEXT NOT NULL,
+  matchesCount INTEGER NOT NULL DEFAULT 0,
+  multiplierBps INTEGER NOT NULL DEFAULT 0,
+  payoutAmount INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'won', 'lost')),
+  idempotencyKey TEXT UNIQUE,
+  createdAt TEXT NOT NULL DEFAULT (datetime('now')),
+  settledAt TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_keno_ticket_round ON KenoTicket(roundId, status);
+CREATE INDEX IF NOT EXISTS idx_keno_ticket_user ON KenoTicket(userId, createdAt);

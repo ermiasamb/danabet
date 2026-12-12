@@ -13,6 +13,9 @@ import * as paymentsSvc from "../modules/payments/payments.service";
 import * as bingoSvc from "../modules/bingo/bingo.service";
 import * as settingsSvc from "../modules/settings/settings.service";
 import * as hiloSvc from "../modules/games/hilo.service";
+import * as crashSvc from "../modules/games/crash.service";
+import * as minesSvc from "../modules/games/mines.service";
+import * as kenoSvc from "../modules/games/keno.service";
 import * as lucky50Svc from "../modules/pick50/lucky50.service";
 import * as slotSvc from "../modules/games/slot.service";
 
@@ -124,10 +127,43 @@ export function createAdminRouter() {
             )
             .get<{ totalBet: number; totalWin: number }>(cutoffIso))!;
 
+    const crashAgg =
+      product === "bingo"
+        ? { totalBet: 0, totalWin: 0 }
+        : (await db()
+            .prepare(
+              `SELECT COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(payoutAmount), 0) AS totalWin
+               FROM CrashBet WHERE mode = 'real' AND createdAt >= ?`,
+            )
+            .get<{ totalBet: number; totalWin: number }>(cutoffIso))!;
+
+    const minesAgg =
+      product === "bingo"
+        ? { totalBet: 0, totalWin: 0 }
+        : (await db()
+            .prepare(
+              `SELECT COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(payoutAmount), 0) AS totalWin
+               FROM MinesSession WHERE mode = 'real' AND createdAt >= ?`,
+            )
+            .get<{ totalBet: number; totalWin: number }>(cutoffIso))!;
+
+    const kenoAgg =
+      product === "bingo"
+        ? { totalBet: 0, totalWin: 0 }
+        : (await db()
+            .prepare(
+              `SELECT COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(payoutAmount), 0) AS totalWin
+               FROM KenoTicket WHERE mode = 'real' AND createdAt >= ?`,
+            )
+            .get<{ totalBet: number; totalWin: number }>(cutoffIso))!;
+
     const bingoGgr = bingoSales - bingoPrizes;
     const casinoGgr =
       (Number(casinoAgg.totalBet) - Number(casinoAgg.totalWin)) +
-      (Number(hiloAgg.totalBet) - Number(hiloAgg.totalWin));
+      (Number(hiloAgg.totalBet) - Number(hiloAgg.totalWin)) +
+      (Number(crashAgg.totalBet) - Number(crashAgg.totalWin)) +
+      (Number(minesAgg.totalBet) - Number(minesAgg.totalWin)) +
+      (Number(kenoAgg.totalBet) - Number(kenoAgg.totalWin));
     const totalGgr = bingoGgr + casinoGgr;
 
     const zeroSum = await ledgerSvc.verifyZeroSum();
@@ -1151,6 +1187,268 @@ export function createAdminRouter() {
     res.json(await slotSvc.getSlotConfig());
   }));
 
+  // ---------- Crash (Addis Jet) Admin Management ----------
+  router.get("/crash", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    await crashSvc.ensureCrashRounds();
+    const config = await crashSvc.getCrashConfig();
+    const templates = await db().prepare("SELECT * FROM CrashRoomTemplate ORDER BY minBet ASC").all();
+    const stats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS totalBets,
+                COALESCE(SUM(CASE WHEN mode='real' THEN betAmount ELSE 0 END), 0) AS realWagered,
+                COALESCE(SUM(CASE WHEN mode='real' THEN payoutAmount ELSE 0 END), 0) AS realPaid,
+                COALESCE(SUM(CASE WHEN mode='demo' THEN betAmount ELSE 0 END), 0) AS demoWagered
+         FROM CrashBet`,
+      )
+      .get<{ totalBets: number; realWagered: number; realPaid: number; demoWagered: number }>())!;
+    const recentRounds = await db()
+      .prepare(
+        `SELECT cr.*, tpl.name AS roomName FROM CrashRound cr
+         JOIN CrashRoomTemplate tpl ON tpl.id = cr.templateId
+         ORDER BY cr.createdAt DESC LIMIT 20`,
+      )
+      .all();
+    res.json({
+      config,
+      templates,
+      stats: {
+        totalBets: Number(stats.totalBets),
+        realWagered: Number(stats.realWagered),
+        realPaid: Number(stats.realPaid),
+        realGgr: Number(stats.realWagered) - Number(stats.realPaid),
+        demoWagered: Number(stats.demoWagered),
+      },
+      recentRounds,
+    });
+  }));
+
+  router.put("/crash/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      targetRtpBps: z.number().int().min(8000).max(9900).optional(),
+      maxMultiplierBps: z.number().int().min(20000).max(10000000).optional(),
+      allowDemo: z.boolean().optional(),
+      allowReal: z.boolean().optional(),
+      rulesText: z.string().min(10).max(1500).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("crash.enabled", body.enabled, req.auth!.sub);
+    if (body.targetRtpBps !== undefined) await settingsSvc.setSetting("crash.target_rtp_bps", body.targetRtpBps, req.auth!.sub);
+    if (body.maxMultiplierBps !== undefined) await settingsSvc.setSetting("crash.max_multiplier_bps", body.maxMultiplierBps, req.auth!.sub);
+    if (body.allowDemo !== undefined) await settingsSvc.setSetting("crash.allow_demo", body.allowDemo, req.auth!.sub);
+    if (body.allowReal !== undefined) await settingsSvc.setSetting("crash.allow_real", body.allowReal, req.auth!.sub);
+    if (body.rulesText !== undefined) await settingsSvc.setSetting("crash.rules_text", body.rulesText, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "crash.config.update", entityType: "setting", entityId: "crash", after: body, req });
+    res.json(await crashSvc.getCrashConfig());
+  }));
+
+  router.post("/crash/templates", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2),
+      minBet: z.number().int().positive(),
+      maxBet: z.number().int().positive(),
+      bettingWindowSec: z.number().int().min(3).max(30).default(7),
+      maxMultiplierBps: z.number().int().min(20000).max(10000000).default(1000000),
+    }).parse(req.body);
+    const id = newId();
+    await db()
+      .prepare(
+        `INSERT INTO CrashRoomTemplate (id, name, minBet, maxBet, bettingWindowSec, maxMultiplierBps, isActive)
+         VALUES (?, ?, ?, ?, ?, ?, 1)`,
+      )
+      .run(id, body.name, body.minBet, body.maxBet, body.bettingWindowSec, body.maxMultiplierBps);
+    await crashSvc.createCrashRound(id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "crash.template.create", entityType: "crash_template", entityId: id, after: body, req });
+    res.status(201).json(await db().prepare("SELECT * FROM CrashRoomTemplate WHERE id = ?").get(id));
+  }));
+
+  router.patch("/crash/templates/:id", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2).optional(),
+      minBet: z.number().int().positive().optional(),
+      maxBet: z.number().int().positive().optional(),
+      bettingWindowSec: z.number().int().min(3).max(30).optional(),
+      isActive: z.boolean().optional(),
+    }).parse(req.body);
+    await db()
+      .prepare(
+        `UPDATE CrashRoomTemplate SET
+           name = COALESCE(?, name),
+           minBet = COALESCE(?, minBet),
+           maxBet = COALESCE(?, maxBet),
+           bettingWindowSec = COALESCE(?, bettingWindowSec),
+           isActive = COALESCE(?, isActive)
+         WHERE id = ?`,
+      )
+      .run(
+        body.name ?? null,
+        body.minBet ?? null,
+        body.maxBet ?? null,
+        body.bettingWindowSec ?? null,
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : null,
+        req.params.id,
+      );
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "crash.template.update", entityType: "crash_template", entityId: req.params.id, after: body, req });
+    res.json(await db().prepare("SELECT * FROM CrashRoomTemplate WHERE id = ?").get(req.params.id));
+  }));
+
+  // ---------- Mines (5x5) Admin Management ----------
+  router.get("/mines", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    const config = await minesSvc.getMinesConfig();
+    const stats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS totalSessions,
+                COALESCE(SUM(CASE WHEN mode='real' THEN betAmount ELSE 0 END), 0) AS realWagered,
+                COALESCE(SUM(CASE WHEN mode='real' THEN payoutAmount ELSE 0 END), 0) AS realPaid,
+                COALESCE(SUM(CASE WHEN mode='demo' THEN betAmount ELSE 0 END), 0) AS demoWagered
+         FROM MinesSession`,
+      )
+      .get<{ totalSessions: number; realWagered: number; realPaid: number; demoWagered: number }>())!;
+    const recentSessions = await db()
+      .prepare(
+        `SELECT ms.id, ms.mode, ms.betAmount, ms.mineCount, ms.multiplierBps, ms.payoutAmount, ms.status, ms.createdAt, u.phone AS userPhone
+         FROM MinesSession ms LEFT JOIN User u ON u.id = ms.userId
+         ORDER BY ms.createdAt DESC LIMIT 20`,
+      )
+      .all();
+    res.json({
+      config,
+      stats: {
+        totalSessions: Number(stats.totalSessions),
+        realWagered: Number(stats.realWagered),
+        realPaid: Number(stats.realPaid),
+        realGgr: Number(stats.realWagered) - Number(stats.realPaid),
+        demoWagered: Number(stats.demoWagered),
+      },
+      recentSessions,
+    });
+  }));
+
+  router.put("/mines/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      targetRtpBps: z.number().int().min(8000).max(9900).optional(),
+      minBetSantim: z.number().int().min(100).max(1000000).optional(),
+      maxBetSantim: z.number().int().min(100).max(5000000).optional(),
+      minMines: z.number().int().min(1).max(24).optional(),
+      maxMines: z.number().int().min(1).max(24).optional(),
+      allowDemo: z.boolean().optional(),
+      allowReal: z.boolean().optional(),
+      rulesText: z.string().min(10).max(1500).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("mines.enabled", body.enabled, req.auth!.sub);
+    if (body.targetRtpBps !== undefined) await settingsSvc.setSetting("mines.target_rtp_bps", body.targetRtpBps, req.auth!.sub);
+    if (body.minBetSantim !== undefined) await settingsSvc.setSetting("mines.min_bet_santim", body.minBetSantim, req.auth!.sub);
+    if (body.maxBetSantim !== undefined) await settingsSvc.setSetting("mines.max_bet_santim", body.maxBetSantim, req.auth!.sub);
+    if (body.minMines !== undefined) await settingsSvc.setSetting("mines.min_mines", body.minMines, req.auth!.sub);
+    if (body.maxMines !== undefined) await settingsSvc.setSetting("mines.max_mines", body.maxMines, req.auth!.sub);
+    if (body.allowDemo !== undefined) await settingsSvc.setSetting("mines.allow_demo", body.allowDemo, req.auth!.sub);
+    if (body.allowReal !== undefined) await settingsSvc.setSetting("mines.allow_real", body.allowReal, req.auth!.sub);
+    if (body.rulesText !== undefined) await settingsSvc.setSetting("mines.rules_text", body.rulesText, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "mines.config.update", entityType: "setting", entityId: "mines", after: body, req });
+    res.json(await minesSvc.getMinesConfig());
+  }));
+
+  // ---------- Keno (1-80) Admin Management ----------
+  router.get("/keno", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
+    await kenoSvc.ensureKenoRounds();
+    const config = await kenoSvc.getKenoConfig();
+    const templates = await db().prepare("SELECT * FROM KenoRoomTemplate ORDER BY drawIntervalSec ASC, minBet ASC").all();
+    const stats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS totalTickets,
+                COALESCE(SUM(CASE WHEN mode='real' THEN betAmount ELSE 0 END), 0) AS realWagered,
+                COALESCE(SUM(CASE WHEN mode='real' THEN payoutAmount ELSE 0 END), 0) AS realPaid,
+                COALESCE(SUM(CASE WHEN mode='demo' THEN betAmount ELSE 0 END), 0) AS demoWagered
+         FROM KenoTicket`,
+      )
+      .get<{ totalTickets: number; realWagered: number; realPaid: number; demoWagered: number }>())!;
+    const recentRounds = await db()
+      .prepare(
+        `SELECT kr.*, tpl.name AS roomName FROM KenoRound kr
+         JOIN KenoRoomTemplate tpl ON tpl.id = kr.templateId
+         ORDER BY kr.createdAt DESC LIMIT 20`,
+      )
+      .all();
+    res.json({
+      config,
+      templates,
+      stats: {
+        totalTickets: Number(stats.totalTickets),
+        realWagered: Number(stats.realWagered),
+        realPaid: Number(stats.realPaid),
+        realGgr: Number(stats.realWagered) - Number(stats.realPaid),
+        demoWagered: Number(stats.demoWagered),
+      },
+      recentRounds,
+    });
+  }));
+
+  router.put("/keno/config", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      enabled: z.boolean().optional(),
+      targetRtpBps: z.number().int().min(8000).max(9800).optional(),
+      allowDemo: z.boolean().optional(),
+      allowReal: z.boolean().optional(),
+      rulesText: z.string().min(10).max(1500).optional(),
+    }).parse(req.body);
+    if (body.enabled !== undefined) await settingsSvc.setSetting("keno.enabled", body.enabled, req.auth!.sub);
+    if (body.targetRtpBps !== undefined) await settingsSvc.setSetting("keno.target_rtp_bps", body.targetRtpBps, req.auth!.sub);
+    if (body.allowDemo !== undefined) await settingsSvc.setSetting("keno.allow_demo", body.allowDemo, req.auth!.sub);
+    if (body.allowReal !== undefined) await settingsSvc.setSetting("keno.allow_real", body.allowReal, req.auth!.sub);
+    if (body.rulesText !== undefined) await settingsSvc.setSetting("keno.rules_text", body.rulesText, req.auth!.sub);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "keno.config.update", entityType: "setting", entityId: "keno", after: body, req });
+    res.json(await kenoSvc.getKenoConfig());
+  }));
+
+  router.post("/keno/templates", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2),
+      minBet: z.number().int().positive(),
+      maxBet: z.number().int().positive(),
+      drawIntervalSec: z.number().int().min(15).max(300).default(45),
+    }).parse(req.body);
+    const id = newId();
+    await db()
+      .prepare(
+        `INSERT INTO KenoRoomTemplate (id, name, minBet, maxBet, drawIntervalSec, isActive)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+      )
+      .run(id, body.name, body.minBet, body.maxBet, body.drawIntervalSec);
+    await kenoSvc.createKenoRound(id);
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "keno.template.create", entityType: "keno_template", entityId: id, after: body, req });
+    res.status(201).json(await db().prepare("SELECT * FROM KenoRoomTemplate WHERE id = ?").get(id));
+  }));
+
+  router.patch("/keno/templates/:id", requirePermission("games.manage"), asyncHandler(async (req, res) => {
+    const body = z.object({
+      name: z.string().min(2).optional(),
+      minBet: z.number().int().positive().optional(),
+      maxBet: z.number().int().positive().optional(),
+      drawIntervalSec: z.number().int().min(15).max(300).optional(),
+      isActive: z.boolean().optional(),
+    }).parse(req.body);
+    await db()
+      .prepare(
+        `UPDATE KenoRoomTemplate SET
+           name = COALESCE(?, name),
+           minBet = COALESCE(?, minBet),
+           maxBet = COALESCE(?, maxBet),
+           drawIntervalSec = COALESCE(?, drawIntervalSec),
+           isActive = COALESCE(?, isActive)
+         WHERE id = ?`,
+      )
+      .run(
+        body.name ?? null,
+        body.minBet ?? null,
+        body.maxBet ?? null,
+        body.drawIntervalSec ?? null,
+        body.isActive !== undefined ? (body.isActive ? 1 : 0) : null,
+        req.params.id,
+      );
+    await audit({ actorType: "staff", actorId: req.auth!.sub, action: "keno.template.update", entityType: "keno_template", entityId: req.params.id, after: body, req });
+    res.json(await db().prepare("SELECT * FROM KenoRoomTemplate WHERE id = ?").get(req.params.id));
+  }));
+
   router.get("/games", requirePermission("games.manage"), asyncHandler(async (_req, res) => {
     const providers = await db().prepare("SELECT * FROM GameProvider").all();
     const games = await db()
@@ -1214,6 +1512,24 @@ export function createAdminRouter() {
          FROM HiLoSession WHERE mode = 'real' AND status != 'active'`,
       )
       .get<{ count: number; wagered: number; paid: number }>())!;
+    const crashStats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM CrashBet WHERE mode = 'real' AND status != 'active'`,
+      )
+      .get<{ count: number; wagered: number; paid: number }>())!;
+    const minesStats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM MinesSession WHERE mode = 'real' AND status != 'active'`,
+      )
+      .get<{ count: number; wagered: number; paid: number }>())!;
+    const kenoStats = (await db()
+      .prepare(
+        `SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS wagered, COALESCE(SUM(payoutAmount), 0) AS paid
+         FROM KenoTicket WHERE mode = 'real' AND status != 'pending'`,
+      )
+      .get<{ count: number; wagered: number; paid: number }>())!;
     const gameBets = (await db()
       .prepare("SELECT COUNT(*) AS count, COALESCE(SUM(betAmount), 0) AS totalBet, COALESCE(SUM(winAmount), 0) AS totalWin FROM GameBet")
       .get<{ count: number; totalBet: number; totalWin: number }>())!;
@@ -1231,6 +1547,12 @@ export function createAdminRouter() {
     const lPrizes = Number(lucky50Stats.prizesPaid);
     const hWagered = Number(hiloStats.wagered);
     const hPaid = Number(hiloStats.paid);
+    const crWagered = Number(crashStats.wagered);
+    const crPaid = Number(crashStats.paid);
+    const mWagered = Number(minesStats.wagered);
+    const mPaid = Number(minesStats.paid);
+    const kWagered = Number(kenoStats.wagered);
+    const kPaid = Number(kenoStats.paid);
     const cBet = Number(gameBets.totalBet);
     const cWin = Number(gameBets.totalWin);
 
@@ -1260,6 +1582,24 @@ export function createAdminRouter() {
         wagered: hWagered,
         paid: hPaid,
         ggr: hWagered - hPaid,
+      },
+      crash: {
+        bets: Number(crashStats.count),
+        wagered: crWagered,
+        paid: crPaid,
+        ggr: crWagered - crPaid,
+      },
+      mines: {
+        sessions: Number(minesStats.count),
+        wagered: mWagered,
+        paid: mPaid,
+        ggr: mWagered - mPaid,
+      },
+      keno: {
+        tickets: Number(kenoStats.count),
+        wagered: kWagered,
+        paid: kPaid,
+        ggr: kWagered - kPaid,
       },
       casino: {
         count: Number(gameBets.count),

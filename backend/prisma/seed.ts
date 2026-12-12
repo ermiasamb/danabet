@@ -6,6 +6,8 @@ import { db, initDb, newId } from "../src/db";
 import { seedDefaultSettings } from "../src/modules/settings/settings.service";
 import { createRound } from "../src/modules/bingo/bingo.service";
 import { ensureLucky50Rounds } from "../src/modules/pick50/lucky50.service";
+import { ensureCrashRounds } from "../src/modules/games/crash.service";
+import { ensureKenoRounds } from "../src/modules/games/keno.service";
 import { ensureUserWallet, postTransaction, COMPANY_BANK, userAccountCode } from "../src/modules/wallet/ledger.service";
 
 export async function ensureLucky50Seeded() {
@@ -30,6 +32,42 @@ export async function ensureLucky50Seeded() {
   await ensureLucky50Rounds();
 }
 
+export async function ensureCrashSeeded() {
+  const crashTiers = [
+    { name: "Addis Express Jet", minBet: 1000, maxBet: 100000, bettingWindowSec: 6 },
+    { name: "Abyssinia Classic Jet", minBet: 5000, maxBet: 500000, bettingWindowSec: 7 },
+    { name: "VIP Sky High Jet", minBet: 20000, maxBet: 2000000, bettingWindowSec: 8 },
+  ];
+  for (const t of crashTiers) {
+    await db()
+      .prepare(
+        `INSERT OR IGNORE INTO CrashRoomTemplate
+         (id, name, minBet, maxBet, bettingWindowSec, maxMultiplierBps, isActive)
+         VALUES (?, ?, ?, ?, ?, 1000000, 1)`,
+      )
+      .run(newId(), t.name, t.minBet, t.maxBet, t.bettingWindowSec);
+  }
+  await ensureCrashRounds();
+}
+
+export async function ensureKenoSeeded() {
+  const kenoTiers = [
+    { name: "Turbo 30s Keno", minBet: 1000, maxBet: 100000, drawIntervalSec: 30 },
+    { name: "Classic 60s Keno", minBet: 5000, maxBet: 500000, drawIntervalSec: 60 },
+    { name: "Addis Gold 90s Keno", minBet: 20000, maxBet: 2000000, drawIntervalSec: 90 },
+  ];
+  for (const t of kenoTiers) {
+    await db()
+      .prepare(
+        `INSERT OR IGNORE INTO KenoRoomTemplate
+         (id, name, minBet, maxBet, drawIntervalSec, isActive)
+         VALUES (?, ?, ?, ?, ?, 1)`,
+      )
+      .run(newId(), t.name, t.minBet, t.maxBet, t.drawIntervalSec);
+  }
+  await ensureKenoRounds();
+}
+
 export async function ensureOriginalGamesSeeded() {
   let prov = await db().prepare("SELECT id FROM GameProvider WHERE slug = 'danabet-native'").get<{ id: string }>();
   if (!prov) {
@@ -44,6 +82,9 @@ export async function ensureOriginalGamesSeeded() {
   const catalog = [
     { slug: "addis-fortune-slot", name: "Addis Bar 3x3 Slots", category: "slots", rtp: 96.46, minBet: 100, maxBet: 50000 },
     { slug: "danabet-hilo", name: "Danabet Hi-Lo (Cards)", category: "instant", rtp: 96.0, minBet: 1000, maxBet: 100000 },
+    { slug: "danabet-crash", name: "Addis Jet (Crash)", category: "crash", rtp: 96.0, minBet: 1000, maxBet: 2000000 },
+    { slug: "danabet-mines", name: "Danabet Mines (5x5)", category: "instant", rtp: 96.5, minBet: 500, maxBet: 100000 },
+    { slug: "danabet-keno", name: "Quick Draw Keno (1-80)", category: "lottery", rtp: 95.0, minBet: 1000, maxBet: 2000000 },
     { slug: "danabet-lucky50", name: "Lucky 50 (Pool Draw)", category: "lottery", rtp: 80.0, minBet: 1000, maxBet: 100000 },
     { slug: "danabet-bingo", name: "75-Ball Room Bingo", category: "bingo", rtp: 85.0, minBet: 1000, maxBet: 20000 },
   ];
@@ -159,6 +200,8 @@ export async function ensureSeeded() {
   }
 
   await ensureLucky50Seeded();
+  await ensureCrashSeeded();
+  await ensureKenoSeeded();
   await ensureOriginalGamesSeeded();
 
   const existingAdmin = await db().prepare("SELECT id FROM StaffUser WHERE email = 'admin@danabet.et'").get();

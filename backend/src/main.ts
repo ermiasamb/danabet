@@ -17,6 +17,8 @@ import { errorHandler, notFound } from "./utils/http";
 import { createApiRouter } from "./routes/api";
 import * as bingoSvc from "./modules/bingo/bingo.service";
 import * as lucky50Svc from "./modules/pick50/lucky50.service";
+import * as crashSvc from "./modules/games/crash.service";
+import * as kenoSvc from "./modules/games/keno.service";
 import * as ledgerSvc from "./modules/wallet/ledger.service";
 import { ensureSeeded } from "../prisma/seed";
 
@@ -69,6 +71,24 @@ export async function createApp() {
     /* broadcast-driven rooms */
   });
 
+  const emitCrash = (templateId: string, event: string, payload: unknown) => {
+    io.of("/crash").emit(event, payload);
+    io.of("/crash").emit("rooms:tick", { templateId, event });
+  };
+
+  io.of("/crash").on("connection", () => {
+    /* broadcast-driven rooms */
+  });
+
+  const emitKeno = (templateId: string, event: string, payload: unknown) => {
+    io.of("/keno").emit(event, payload);
+    io.of("/keno").emit("rooms:tick", { templateId, event });
+  };
+
+  io.of("/keno").on("connection", () => {
+    /* broadcast-driven rooms */
+  });
+
   app.use(requestIdMiddleware);
   app.use(compression({ threshold: 1024 }));
   app.use(
@@ -106,18 +126,21 @@ export async function createApp() {
   });
   app.use(globalApiLimiter);
 
-  app.use("/api/v1", createApiRouter(emitBingo, emitLucky50));
+  app.use("/api/v1", createApiRouter(emitBingo, emitLucky50, emitCrash, emitKeno));
   app.use(notFound);
   app.use(errorHandler);
 
-  return { app, server, io, emitBingo, emitLucky50 };
+  return { app, server, io, emitBingo, emitLucky50, emitCrash, emitKeno };
 }
 
 export function startScheduler(
   emitBingo: (roomId: string, event: string, payload: unknown) => void,
   emitLucky50: (templateId: string, event: string, payload: unknown) => void = () => {},
+  emitCrash: (templateId: string, event: string, payload: unknown) => void = () => {},
+  emitKeno: (templateId: string, event: string, payload: unknown) => void = () => {},
 ) {
   let ticking = false;
+  let crashTicking = false;
   const lastDrawAt = new Map<string, number>();
 
   const tick = async () => {
@@ -176,6 +199,7 @@ export function startScheduler(
       }
 
       await lucky50Svc.tickLucky50(emitLucky50);
+      await kenoSvc.tickKeno(emitKeno);
     } catch (err) {
       console.error("[scheduler]", err);
     } finally {
@@ -183,7 +207,20 @@ export function startScheduler(
     }
   };
 
+  const crashTick = async () => {
+    if (crashTicking) return;
+    crashTicking = true;
+    try {
+      await crashSvc.tickCrash(emitCrash);
+    } catch (err) {
+      console.error("[crash-tick]", err);
+    } finally {
+      crashTicking = false;
+    }
+  };
+
   const interval = setInterval(tick, 1000);
+  const crashInterval = setInterval(crashTick, 200);
   const reconInterval = setInterval(async () => {
     try {
       const check = await ledgerSvc.verifyZeroSum();
@@ -196,16 +233,17 @@ export function startScheduler(
 
   return () => {
     clearInterval(interval);
+    clearInterval(crashInterval);
     clearInterval(reconInterval);
   };
 }
 
 if (require.main === module) {
   (async () => {
-    const { server, io, emitBingo, emitLucky50 } = await createApp();
+    const { server, io, emitBingo, emitLucky50, emitCrash, emitKeno } = await createApp();
     await ensureSeeded();
     const shouldRunScheduler = config.APP_ROLE === "all" || config.APP_ROLE === "worker";
-    const stopScheduler = shouldRunScheduler ? startScheduler(emitBingo, emitLucky50) : () => {};
+    const stopScheduler = shouldRunScheduler ? startScheduler(emitBingo, emitLucky50, emitCrash, emitKeno) : () => {};
     server.listen(config.PORT, "0.0.0.0", () => {
       console.log(
         `Danabet backend listening on http://0.0.0.0:${config.PORT} (db=${dbDriver()}, env=${config.APP_ENV}, role=${config.APP_ROLE}, pid=${process.pid})`,

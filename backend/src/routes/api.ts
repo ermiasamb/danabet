@@ -21,6 +21,9 @@ import * as paymentsSvc from "../modules/payments/payments.service";
 import * as bingoSvc from "../modules/bingo/bingo.service";
 import * as slotSvc from "../modules/games/slot.service";
 import * as hiloSvc from "../modules/games/hilo.service";
+import * as crashSvc from "../modules/games/crash.service";
+import * as minesSvc from "../modules/games/mines.service";
+import * as kenoSvc from "../modules/games/keno.service";
 import * as lucky50Svc from "../modules/pick50/lucky50.service";
 import * as settingsSvc from "../modules/settings/settings.service";
 import { createAdminRouter } from "./admin";
@@ -62,6 +65,8 @@ function extractOptionalUserId(req: { headers: Record<string, unknown>; cookies?
 export function createApiRouter(
   emitBingo: (roomId: string, event: string, payload: unknown) => void,
   emitLucky50: (templateId: string, event: string, payload: unknown) => void = () => {},
+  emitCrash: (templateId: string, event: string, payload: unknown) => void = () => {},
+  emitKeno: (templateId: string, event: string, payload: unknown) => void = () => {},
 ) {
   const router = Router();
 
@@ -713,6 +718,112 @@ export function createApiRouter(
     }
     await saveIdempotencyResponse(req, result);
     res.status(201).json(result);
+  }));
+
+  // ---------- Addis Jet (Crash Multi-Room) ----------
+  router.get("/crash/rooms", asyncHandler(async (req, res) => {
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await crashSvc.getRoomsOverview(userId));
+  }));
+
+  router.post("/crash/bet", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({
+      roundId: z.string().min(1),
+      mode: z.enum(["demo", "real"]).default("demo"),
+      betAmount: z.number().int().positive().max(10_000_000),
+      autoCashout: z.number().min(1.01).max(1000).nullable().optional(),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const bet = await crashSvc.placeBet({
+      roundId: body.roundId,
+      userId,
+      mode: body.mode,
+      betAmount: body.betAmount,
+      autoCashout: body.autoCashout ?? null,
+      idempotencyKey: idemp,
+    });
+    emitCrash(bet.templateId, "crash:bet_placed", bet);
+    res.status(201).json(bet);
+  }));
+
+  router.post("/crash/cashout", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({ betId: z.string().min(1) }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const result = await crashSvc.cashoutBet(body.betId, userId);
+    const round = await db().prepare("SELECT templateId FROM CrashRound WHERE id = ?").get<{ templateId: string }>(result.roundId);
+    if (round) emitCrash(round.templateId, "crash:cashed_out", { ...result, templateId: round.templateId });
+    res.json(result);
+  }));
+
+  // ---------- Mines (5x5 Grid) ----------
+  router.get("/games/mines/config", asyncHandler(async (_req, res) => {
+    res.json(await minesSvc.getMinesConfig());
+  }));
+
+  router.get("/games/mines/active", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    const mode = req.query.mode === "real" || req.query.mode === "demo" ? req.query.mode : undefined;
+    res.json({ session: await minesSvc.getActiveSession(req.auth!.sub, mode) });
+  }));
+
+  router.get("/games/mines/history", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
+    res.json({ items: await minesSvc.getRecentHistory(req.auth!.sub) });
+  }));
+
+  router.post("/games/mines/start", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({
+      mode: z.enum(["demo", "real"]).default("demo"),
+      betAmount: z.number().int().positive().max(10_000_000),
+      mineCount: z.number().int().min(1).max(24),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    res.status(201).json(await minesSvc.startSession(userId, body.mode, body.betAmount, body.mineCount, idemp));
+  }));
+
+  router.post("/games/mines/reveal", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({
+      sessionId: z.string().min(1),
+      tileIndex: z.number().int().min(0).max(24),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await minesSvc.revealTile(body.sessionId, userId, body.tileIndex));
+  }));
+
+  router.post("/games/mines/cashout", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({ sessionId: z.string().min(1) }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await minesSvc.cashoutSession(body.sessionId, userId));
+  }));
+
+  // ---------- Quick Draw Keno (1-80 Multi-Room) ----------
+  router.get("/keno/rooms", asyncHandler(async (req, res) => {
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    res.json(await kenoSvc.getRoomsOverview(userId));
+  }));
+
+  router.post("/keno/tickets", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({
+      roundId: z.string().min(1),
+      mode: z.enum(["demo", "real"]).default("demo"),
+      betAmount: z.number().int().positive().max(10_000_000),
+      picks: z.array(z.number().int().min(1).max(80)).min(1).max(10),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const ticket = await kenoSvc.placeTicket({
+      roundId: body.roundId,
+      userId,
+      mode: body.mode,
+      betAmount: body.betAmount,
+      picks: body.picks,
+      idempotencyKey: idemp,
+    });
+    emitKeno(ticket.templateId, "keno:ticket_placed", {
+      roundId: ticket.roundId,
+      templateId: ticket.templateId,
+    });
+    res.status(201).json(ticket);
   }));
 
   router.post("/games/:slug/session", asyncHandler(async (req, res) => {

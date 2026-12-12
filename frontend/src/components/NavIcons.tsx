@@ -254,3 +254,41 @@ export function Lucky50NavIcon({ className = "w-5 h-5" }: { className?: string }
     </svg>
   );
 }
+
+export function CrashJetNavIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <path d="M5 29 Q16 24 28 7" stroke="#F5B82E" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="3 2" />
+      <path d="M29 6 L19 11 L23 15 L25 20 Z" fill="#EF4444" stroke="#FEF08A" strokeWidth="1.2" />
+      <circle cx="24" cy="13" r="1.5" fill="#FEF08A" />
+    </svg>
+  );
+}
+
+export function MinesBombNavIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <circle cx="16" cy="21" r="10" fill="#1E293B" stroke="#F5B82E" strokeWidth="1.8" />
+      <path d="M23 13 L27 8" stroke="#FACC15" strokeWidth="2.2" strokeLinecap="round" />
+      <circle cx="29" cy="7" r="2.6" fill="#EF4444" />
+      <polygon points="16,15 20,21 16,27 12,21" fill="#10B981" stroke="#A7F3D0" strokeWidth="1" />
+    </svg>
+  );
+}
+
+export function KenoGridNavIcon({ className = "w-5 h-5" }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 36 36" className={className} fill="none" aria-hidden="true">
+      <rect x="5" y="5" width="26" height="26" rx="4" fill="#1E293B" stroke="#F5B82E" strokeWidth="1.8" />
+      <circle cx="12" cy="12" r="2.6" fill="#F5B82E" />
+      <circle cx="18" cy="12" r="2.6" fill="#334155" />
+      <circle cx="24" cy="12" r="2.6" fill="#10B981" />
+      <circle cx="12" cy="18" r="2.6" fill="#334155" />
+      <circle cx="18" cy="18" r="2.6" fill="#F5B82E" />
+      <circle cx="24" cy="18" r="2.6" fill="#334155" />
+      <circle cx="12" cy="24" r="2.6" fill="#10B981" />
+      <circle cx="18" cy="24" r="2.6" fill="#334155" />
+      <circle cx="24" cy="24" r="2.6" fill="#F5B82E" />
+    </svg>
+  );
+}

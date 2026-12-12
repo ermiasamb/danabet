@@ -531,6 +531,130 @@ model Lucky50Ticket {
   @@index([userId, createdAt])
 }
 
+model CrashRoomTemplate {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  minBet           Int
+  maxBet           Int
+  bettingWindowSec Int      @default(6)
+  maxMultiplierBps Int      @default(1000000)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  rounds CrashRound[]
+}
+
+model CrashRound {
+  id                   String            @id @default(cuid())
+  templateId           String
+  template             CrashRoomTemplate @relation(fields: [templateId], references: [id])
+  status               String            @default("betting") // betting | flying | crashed
+  serverSeedHash       String
+  serverSeed           String?
+  crashPointBps        Int
+  currentMultiplierBps Int               @default(10000)
+  bettingEndsAt        DateTime
+  startedAt            DateTime?
+  crashedAt            DateTime?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  bets CrashBet[]
+
+  @@index([templateId, status, createdAt])
+}
+
+model CrashBet {
+  id                   String     @id @default(cuid())
+  roundId              String
+  round                CrashRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId               String?
+  mode                 String     // demo | real
+  betAmount            Int
+  autoCashoutBps       Int?
+  cashoutMultiplierBps Int?
+  payoutAmount         Int        @default(0)
+  status               String     @default("active") // active | cashed_out | lost
+  idempotencyKey       String?    @unique
+  createdAt            DateTime   @default(now())
+  settledAt            DateTime?
+
+  @@index([roundId, status])
+  @@index([userId, createdAt])
+}
+
+model MinesSession {
+  id             String   @id @default(cuid())
+  userId         String?
+  mode           String   // demo | real
+  betAmount      Int
+  mineCount      Int
+  minePositions  String
+  revealedTiles  String   @default("[]")
+  multiplierBps  Int      @default(10000)
+  serverSeedHash String
+  serverSeed     String
+  status         String   @default("active") // active | cashed_out | lost
+  payoutAmount   Int      @default(0)
+  createdAt      DateTime @default(now())
+  settledAt      DateTime?
+
+  @@index([userId, status])
+  @@index([mode, status, createdAt])
+}
+
+model KenoRoomTemplate {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  minBet          Int
+  maxBet          Int
+  drawIntervalSec Int      @default(30)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  rounds KenoRound[]
+}
+
+model KenoRound {
+  id             String           @id @default(cuid())
+  templateId     String
+  template       KenoRoomTemplate @relation(fields: [templateId], references: [id])
+  status         String           @default("open") // open | settled
+  serverSeedHash String
+  serverSeed     String?
+  drawnNumbers   String           @default("[]")
+  drawsAt        DateTime
+  settledAt      DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  tickets KenoTicket[]
+
+  @@index([templateId, status, createdAt])
+}
+
+model KenoTicket {
+  id            String    @id @default(cuid())
+  roundId       String
+  round         KenoRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+  userId        String?
+  mode          String    // demo | real
+  betAmount     Int
+  picks         String
+  matchesCount  Int       @default(0)
+  multiplierBps Int       @default(0)
+  payoutAmount  Int       @default(0)
+  status        String    @default("pending") // pending | won | lost
+  idempotencyKey String?  @unique
+  createdAt     DateTime  @default(now())
+  settledAt     DateTime?
+
+  @@index([roundId, status])
+  @@index([userId, createdAt])
+}
+
 model BingoDraw {
   id        String     @id @default(cuid())
   roundId   String

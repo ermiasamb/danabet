@@ -395,4 +395,122 @@ describe("Danabet Core Platform Tests", () => {
     expect(mysqlSql).toMatch(/ENGINE=InnoDB/);
     expect(mysqlSql).toMatch(/SIGNAL SQLSTATE '45000'/);
   });
+
+  it("runs Crash (Addis Jet) multi-room rounds, demo & real bets, manual/auto cashout, and zero-sum ledger", async () => {
+    const crashSvc = await import("../src/modules/games/crash.service");
+    const p = await authSvc.registerPlayer({ phone: "+251911600001", password: "Password123!", ageConfirmed: true });
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: "crash-dep-1",
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 100000 },
+        { accountCode: ledgerSvc.userAccountCode(p.user.id), direction: "CREDIT", amount: 100000 },
+      ],
+    });
+
+    const overview = await crashSvc.getRoomsOverview(p.user.id);
+    expect(overview.rooms.length).toBeGreaterThanOrEqual(3);
+    const room = overview.rooms[0];
+
+    // Place real ETB bet in betting window
+    const bet = await crashSvc.placeBet({
+      roundId: room.round.id,
+      userId: p.user.id,
+      mode: "real",
+      betAmount: 5000,
+      autoCashout: 2.0,
+      idempotencyKey: "crash-test-bet-1",
+    });
+    expect(bet.status).toBe("active");
+
+    // Simulate takeoff with high crashPointBps so manual cashout succeeds deterministically
+    await db()
+      .prepare("UPDATE CrashRound SET status = 'flying', startedAt = ?, crashPointBps = 50000 WHERE id = ?")
+      .run(new Date(Date.now() - 8000).toISOString(), room.round.id);
+
+    const cash = await crashSvc.cashoutBet(bet.betId, p.user.id);
+    expect(cash.status).toBe("cashed_out");
+    expect(cash.payoutAmount).toBeGreaterThan(5000);
+
+    // Demo bet by guest
+    const roomsAfter = await crashSvc.getRoomsOverview(null);
+    const openRoom = roomsAfter.rooms.find((r) => r.round.status === "betting") ?? roomsAfter.rooms[1];
+    const guestBet = await crashSvc.placeBet({
+      roundId: openRoom.round.id,
+      userId: null,
+      mode: "demo",
+      betAmount: openRoom.template.minBet,
+    });
+    expect(guestBet.mode).toBe("demo");
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
+  });
+
+  it("runs Mines (5x5) with combinatoric multipliers, real & demo ledger isolation, and zero-sum balance", async () => {
+    const minesSvc = await import("../src/modules/games/mines.service");
+    const p = await authSvc.registerPlayer({ phone: "+251911600002", password: "Password123!", ageConfirmed: true });
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: "mines-dep-1",
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 100000 },
+        { accountCode: ledgerSvc.userAccountCode(p.user.id), direction: "CREDIT", amount: 100000 },
+      ],
+    });
+
+    const started = await minesSvc.startSession(p.user.id, "real", 5000, 3, "mines-test-1");
+    expect(started.status).toBe("active");
+    expect(started.balanceAfter).toBe(95000);
+
+    // Read minePositions directly in test to pick a guaranteed safe tile & test cashout
+    const row = (await db().prepare("SELECT minePositions FROM MinesSession WHERE id = ?").get<{ minePositions: string }>(started.id))!;
+    const mines = new Set(JSON.parse(row.minePositions) as number[]);
+    const safeTile = Array.from({ length: 25 }, (_, i) => i).find((i) => !mines.has(i))!;
+
+    const revealed = await minesSvc.revealTile(started.id, p.user.id, safeTile);
+    expect(revealed.outcome).toBe("safe");
+    expect(revealed.multiplier).toBeGreaterThan(1);
+    expect(revealed.canCashout).toBe(true);
+
+    const cashed = await minesSvc.cashoutSession(started.id, p.user.id);
+    expect(cashed.status).toBe("cashed_out");
+    expect(cashed.payoutAmount).toBeGreaterThan(5000);
+
+    // Demo session
+    const demoStarted = await minesSvc.startSession(null, "demo", 1000, 5);
+    expect(demoStarted.mode).toBe("demo");
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
+  });
+
+  it("runs Keno (1-80) multi-room draws, dynamic RTP paytable scaling, and zero-sum settlement", async () => {
+    const kenoSvc = await import("../src/modules/games/keno.service");
+    const p = await authSvc.registerPlayer({ phone: "+251911600003", password: "Password123!", ageConfirmed: true });
+    await ledgerSvc.postTransaction({
+      type: "deposit",
+      idempotencyKey: "keno-dep-1",
+      entries: [
+        { accountCode: ledgerSvc.COMPANY_BANK, direction: "DEBIT", amount: 100000 },
+        { accountCode: ledgerSvc.userAccountCode(p.user.id), direction: "CREDIT", amount: 100000 },
+      ],
+    });
+
+    const overview = await kenoSvc.getRoomsOverview(p.user.id);
+    expect(overview.rooms.length).toBeGreaterThanOrEqual(3);
+    const room = overview.rooms[0];
+
+    const ticket = await kenoSvc.placeTicket({
+      roundId: room.round.id,
+      userId: p.user.id,
+      mode: "real",
+      betAmount: 2000,
+      picks: [3, 11, 24, 42, 68],
+      idempotencyKey: "keno-test-1",
+    });
+    expect(ticket.status).toBe("pending");
+    expect(ticket.balanceAfter).toBe(98000);
+
+    const settled = (await kenoSvc.settleRound(room.round.id))!;
+    expect(settled.drawnNumbers).toHaveLength(20);
+    expect(settled.ticketsSettled).toBeGreaterThanOrEqual(1);
+    expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
+  });
 });
