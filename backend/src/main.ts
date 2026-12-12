@@ -220,7 +220,7 @@ export function startScheduler(
   };
 
   const interval = setInterval(tick, 1000);
-  const crashInterval = setInterval(crashTick, 100);
+  const crashInterval = setInterval(crashTick, 65);
   const reconInterval = setInterval(async () => {
     try {
       const check = await ledgerSvc.verifyZeroSum();

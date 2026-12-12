@@ -281,11 +281,11 @@ export async function placeBet(params: {
     }
 
     if (params.userId) {
-      const existingMine = await conn
-        .prepare("SELECT id FROM CrashBet WHERE roundId = ? AND userId = ? AND status = 'active' LIMIT 1")
-        .get<{ id: string }>(round.id, params.userId);
-      if (existingMine) {
-        throw new ApiError(409, "BET_ALREADY_PLACED", "You already have an active bet in this round");
+      const existingCount = await conn
+        .prepare("SELECT COUNT(*) AS cnt FROM CrashBet WHERE roundId = ? AND userId = ? AND status = 'active'")
+        .get<{ cnt: number }>(round.id, params.userId);
+      if (Number(existingCount?.cnt ?? 0) >= 2) {
+        throw new ApiError(409, "BET_ALREADY_PLACED", "Maximum 2 active bets per round");
       }
     }
 
@@ -335,10 +335,20 @@ export async function placeBet(params: {
       )
       .run(betId, round.id, params.userId, params.mode, params.betAmount, autoCashoutBps, idemp);
 
+    let playerLabel = "Guest";
+    if (params.userId) {
+      const u = await conn.prepare("SELECT phone FROM User WHERE id = ?").get<{ phone: string }>(params.userId);
+      if (u?.phone) {
+        const d = u.phone.replace(/\D/g, "");
+        playerLabel = d.length >= 4 ? `${d.slice(-4, -3)}***${d.slice(-2)}` : `***${u.phone.slice(-2)}`;
+      }
+    }
+
     return {
       betId,
       roundId: round.id,
       templateId: round.templateId,
+      playerLabel,
       mode: params.mode,
       betAmount: params.betAmount,
       autoCashout: autoCashoutBps ? Number((autoCashoutBps / 10000).toFixed(2)) : null,
@@ -384,10 +394,20 @@ async function settleBetCashoutInTx(conn: DbConn, bet: CrashBetRow, cashoutBps: 
     )
     .run(cashoutBps, payout, nowIso(), bet.id);
 
+  let playerLabel = "Guest";
+  if (bet.userId) {
+    const u = await conn.prepare("SELECT phone FROM User WHERE id = ?").get<{ phone: string }>(bet.userId);
+    if (u?.phone) {
+      const d = u.phone.replace(/\D/g, "");
+      playerLabel = d.length >= 4 ? `${d.slice(-4, -3)}***${d.slice(-2)}` : `***${u.phone.slice(-2)}`;
+    }
+  }
+
   return {
     betId: bet.id,
     roundId: bet.roundId,
     userId: bet.userId,
+    playerLabel,
     mode: bet.mode,
     status: "cashed_out" as const,
     cashoutMultiplier: Number((cashoutBps / 10000).toFixed(2)),
@@ -396,28 +416,84 @@ async function settleBetCashoutInTx(conn: DbConn, bet: CrashBetRow, cashoutBps: 
   };
 }
 
-export async function cashoutBet(betId: string, userId: string | null) {
+export async function cashoutBet(betId: string, userId: string | null, expectedRoundId?: string) {
+  const arrivalNowMs = Date.now();
   return tx(async (conn) => {
     const bet = await conn.prepare(forUpdate("SELECT * FROM CrashBet WHERE id = ?")).get<CrashBetRow>(betId);
     if (!bet) throw new ApiError(404, "BET_NOT_FOUND", "Crash bet not found");
+    if (expectedRoundId && bet.roundId !== expectedRoundId) {
+      throw new ApiError(400, "ROUND_MISMATCH", "Bet does not belong to the specified round");
+    }
     if (bet.userId && bet.userId !== userId) throw new ApiError(403, "FORBIDDEN", "Not your bet");
     if (bet.status !== "active") throw new ApiError(400, "BET_ALREADY_SETTLED", "Bet is already settled");
 
     const round = await conn.prepare(forUpdate("SELECT * FROM CrashRound WHERE id = ?")).get<CrashRoundRow>(bet.roundId);
     if (!round) throw new ApiError(404, "ROUND_NOT_FOUND", "Round not found");
     if (round.status !== "flying") {
-      throw new ApiError(400, "CANNOT_CASHOUT", round.status === "betting" ? "Wait for takeoff!" : "Jet already crashed!");
+      throw new ApiError(400, "CANNOT_CASHOUT", round.status === "betting" ? "Wait for takeoff!" : "Jet already flew away!");
     }
 
     const liveBps = round.startedAt
-      ? computeElapsedMultiplierBps(round.startedAt, round.crashPointBps)
+      ? computeElapsedMultiplierBps(round.startedAt, round.crashPointBps, arrivalNowMs)
       : round.currentMultiplierBps;
     if (liveBps >= round.crashPointBps) {
-      throw new ApiError(400, "ALREADY_CRASHED", "Jet crashed right before your cashout!");
+      throw new ApiError(400, "ALREADY_CRASHED", "Jet flew away right before your cashout!");
     }
 
     return settleBetCashoutInTx(conn, bet, liveBps);
   });
+}
+
+export async function getCrashLeaderboard(filter: "top_wins" | "top_x" | "daily" = "top_wins") {
+  const sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const whereDaily = filter === "daily" ? "AND cb.settledAt >= ?" : "";
+  const orderClause =
+    filter === "top_x"
+      ? "ORDER BY cb.cashoutMultiplierBps DESC, cb.payoutAmount DESC"
+      : "ORDER BY cb.payoutAmount DESC, cb.cashoutMultiplierBps DESC";
+
+  const rows = await db()
+    .prepare(
+      `SELECT cb.id, cb.mode, cb.betAmount, cb.cashoutMultiplierBps, cb.payoutAmount, cb.settledAt,
+              cr.crashPointBps, tpl.name AS roomName, u.phone AS userPhone
+       FROM CrashBet cb
+       JOIN CrashRound cr ON cr.id = cb.roundId
+       JOIN CrashRoomTemplate tpl ON tpl.id = cr.templateId
+       LEFT JOIN User u ON u.id = cb.userId
+       WHERE cb.status = 'cashed_out' AND cb.payoutAmount > 0 ${whereDaily}
+       ${orderClause}
+       LIMIT 20`,
+    )
+    .all<{
+      id: string;
+      mode: CrashMode;
+      betAmount: number;
+      cashoutMultiplierBps: number;
+      payoutAmount: number;
+      settledAt: string;
+      crashPointBps: number;
+      roomName: string;
+      userPhone: string | null;
+    }>(...(filter === "daily" ? [sinceIso] : []));
+
+  return {
+    filter,
+    items: rows.map((r) => {
+      const d = r.userPhone ? r.userPhone.replace(/\D/g, "") : "";
+      const playerLabel = d.length >= 4 ? `${d.slice(-4, -3)}***${d.slice(-2)}` : "Guest";
+      return {
+        id: r.id,
+        playerLabel,
+        mode: r.mode,
+        roomName: r.roomName,
+        betAmount: Number(r.betAmount),
+        cashoutMultiplier: Number((r.cashoutMultiplierBps / 10000).toFixed(2)),
+        payoutAmount: Number(r.payoutAmount),
+        crashPoint: Number((r.crashPointBps / 10000).toFixed(2)),
+        settledAt: r.settledAt,
+      };
+    }),
+  };
 }
 
 export async function tickCrash(emitCrash: (templateId: string, event: string, payload: unknown) => void) {
@@ -430,7 +506,8 @@ export async function tickCrash(emitCrash: (templateId: string, event: string, p
   const now = Date.now();
   for (const r of activeRounds) {
     if (r.status === "betting") {
-      if (now >= new Date(r.bettingEndsAt).getTime()) {
+      const endsMs = new Date(r.bettingEndsAt).getTime();
+      if (now >= endsMs) {
         const startedAt = nowIso();
         await db()
           .prepare("UPDATE CrashRound SET status = 'flying', startedAt = ?, currentMultiplierBps = 10000, updatedAt = ? WHERE id = ?")
@@ -439,11 +516,20 @@ export async function tickCrash(emitCrash: (templateId: string, event: string, p
           roundId: r.id,
           templateId: r.templateId,
           startedAt,
+          serverNow: startedAt,
         });
         // Handle instant 1.00x crash cleanly
         if (r.crashPointBps <= 10000) {
           await crashRoundNow(r, emitCrash, cfg);
         }
+      } else {
+        emitCrash(r.templateId, "crash:countdown", {
+          roundId: r.id,
+          templateId: r.templateId,
+          remainingMs: Math.max(0, endsMs - now),
+          bettingEndsAt: r.bettingEndsAt,
+          serverNow: new Date(now).toISOString(),
+        });
       }
       continue;
     }
@@ -482,6 +568,8 @@ export async function tickCrash(emitCrash: (templateId: string, event: string, p
           templateId: r.templateId,
           multiplier: Number((liveBps / 10000).toFixed(2)),
           multiplierBps: liveBps,
+          elapsedMs: Math.max(0, now - new Date(r.startedAt).getTime()),
+          serverNow: new Date(now).toISOString(),
         });
       }
     }

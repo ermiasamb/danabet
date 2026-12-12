@@ -7,17 +7,19 @@ import {
   Coins,
   ShieldCheck,
   Zap,
-  Clock,
   Users,
   Volume2,
   VolumeX,
   Music,
+  Lock,
+  Trophy,
+  History,
+  Layers,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
-import { lottieCache, LOTTIE_ASSETS } from "@/lib/lottieCache";
-import { CachedLottie } from "@/components/CachedLottie";
+import { CrashCanvasWorld } from "@/lib/crashCanvasEngine";
 import { WinCelebrationOverlay, WinCelebrationState } from "@/components/WinCelebrationOverlay";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
@@ -70,20 +72,107 @@ interface CrashConfig {
   rulesText: string;
 }
 
-const CLOUDS = [
-  { id: 1, top: "12%", scale: 1.0, opacity: 0.22, speedFactor: 0.55, offset: 15 },
-  { id: 2, top: "32%", scale: 0.78, opacity: 0.17, speedFactor: 0.85, offset: 65 },
-  { id: 3, top: "56%", scale: 1.12, opacity: 0.2, speedFactor: 1.15, offset: 105 },
-  { id: 4, top: "24%", scale: 0.65, opacity: 0.14, speedFactor: 1.35, offset: 40 },
+interface LeaderboardItem {
+  id: string;
+  playerLabel: string;
+  mode: "demo" | "real";
+  roomName: string;
+  betAmount: number;
+  cashoutMultiplier: number;
+  payoutAmount: number;
+  crashPoint: number;
+  settledAt: string;
+}
+
+interface SimPlayer {
+  id: string;
+  label: string;
+  avatarBg: string;
+  betAmount: number;
+  targetMult: number;
+  cashedOut: boolean;
+  cashoutMult: number | null;
+  payoutAmount: number;
+}
+
+interface BetSlotState {
+  amount: number;
+  useAuto: boolean;
+  autoCashout: string;
+  activeBetId: string | null;
+  roundId: string | null;
+  busy: boolean;
+}
+
+const SIM_NAMES = [
+  "D***5",
+  "A***9",
+  "M***2",
+  "T***8",
+  "S***4",
+  "K***1",
+  "E***7",
+  "B***3",
+  "Y***6",
+  "H***0",
+  "N***5",
+  "R***2",
 ];
 
-const WIND_STREAKS = [
-  { id: 1, top: "18%", width: 90, speedFactor: 2.2, offset: 10 },
-  { id: 2, top: "38%", width: 130, speedFactor: 2.8, offset: 45 },
-  { id: 3, top: "52%", width: 75, speedFactor: 2.4, offset: 82 },
-  { id: 4, top: "68%", width: 115, speedFactor: 3.1, offset: 25 },
-  { id: 5, top: "80%", width: 95, speedFactor: 2.6, offset: 68 },
+const AVATAR_COLORS = [
+  "bg-amber-500 text-slate-950",
+  "bg-emerald-500 text-slate-950",
+  "bg-sky-500 text-slate-950",
+  "bg-violet-500 text-white",
+  "bg-rose-500 text-white",
+  "bg-teal-500 text-slate-950",
 ];
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function buildSimulatedFeed(roundId: string, minBet: number): SimPlayer[] {
+  let seed = hashSeed(roundId || "default");
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const count = 9 + Math.floor(nextRand() * 5);
+  const multSteps = [1.22, 1.45, 1.75, 2.1, 2.45, 3.2, 4.1, 5.6, 8.4, 12.5];
+  const stakes = [minBet, minBet * 2, minBet * 5, minBet * 10, minBet * 20];
+  return Array.from({ length: count }, (_, idx) => {
+    const label = SIM_NAMES[(idx + Math.floor(nextRand() * SIM_NAMES.length)) % SIM_NAMES.length];
+    const betAmount = stakes[Math.floor(nextRand() * stakes.length)];
+    const targetMult = Number((multSteps[Math.floor(nextRand() * multSteps.length)] + nextRand() * 0.45).toFixed(2));
+    return {
+      id: `sim-${roundId}-${idx}`,
+      label,
+      avatarBg: AVATAR_COLORS[idx % AVATAR_COLORS.length],
+      betAmount,
+      targetMult,
+      cashedOut: false,
+      cashoutMult: null,
+      payoutAmount: 0,
+    };
+  });
+}
+
+function makeDefaultSlot(amount = 2000): BetSlotState {
+  return {
+    amount,
+    useAuto: true,
+    autoCashout: "2.00",
+    activeBetId: null,
+    roundId: null,
+    busy: false,
+  };
+}
 
 export function CrashGame({
   token,
@@ -107,47 +196,55 @@ export function CrashGame({
   const [config, setConfig] = useState<CrashConfig | null>(null);
   const [selectedTplId, setSelectedTplId] = useState<string | null>(null);
   const [mode, setMode] = useState<"demo" | "real">("demo");
-  const [betAmount, setBetAmount] = useState<number>(2000);
-  const [autoCashout, setAutoCashout] = useState<string>("2.00");
-  const [useAuto, setUseAuto] = useState<boolean>(true);
-  const [busy, setBusy] = useState(false);
+  const [dualMode, setDualMode] = useState<boolean>(false);
+  const [slot1, setSlot1] = useState<BetSlotState>(() => makeDefaultSlot(2000));
+  const [slot2, setSlot2] = useState<BetSlotState>(() => makeDefaultSlot(1000));
+
   const [confetti, setConfetti] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
   const [musicOn, setMusicOn] = useState(() => gameAudio.isMusicEnabled());
-
-  const [liveMult, setLiveMult] = useState<number>(1.0);
-  const [countdownFloat, setCountdownFloat] = useState<number>(0);
-
-  const [guestBetId, setGuestBetId] = useState<string | null>(null);
-  const [guestBetRoundId, setGuestBetRoundId] = useState<string | null>(null);
-  const [floatingCashout, setFloatingCashout] = useState<{ text: string; key: number } | null>(null);
   const [celebration, setCelebration] = useState<WinCelebrationState | null>(null);
-  const [crashDisplay, setCrashDisplay] = useState<{
+
+  // Authoritative server-driven visual state
+  const [displayMult, setDisplayMult] = useState<number>(1.0);
+  const [countdownSec, setCountdownSec] = useState<number>(0);
+  const [flyAwayBanner, setFlyAwayBanner] = useState<{
     roundId: string;
     templateId: string;
     crashPoint: number;
-    curveProgress: number;
-    jetX: number;
-    jetY: number;
   } | null>(null);
+
+  // Sidebar 3-tab drawer
+  const [sidebarTab, setSidebarTab] = useState<"players" | "rounds" | "top">("players");
+  const [topFilter, setTopFilter] = useState<"top_wins" | "top_x" | "daily">("top_wins");
+  const [leaderboard, setLeaderboard] = useState<LeaderboardItem[]>([]);
+  const [simPlayers, setSimPlayers] = useState<SimPlayer[]>([]);
+
+  // Refs for 60/120 FPS Canvas loop & zero-trust state
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const worldRef = useRef<CrashCanvasWorld | null>(null);
+  if (!worldRef.current) {
+    worldRef.current = new CrashCanvasWorld();
+  }
 
   const demoBalanceRef = useRef(demoBalance);
   demoBalanceRef.current = demoBalance;
-  const serverOffsetRef = useRef<number>(0);
-  const guestBetIdRef = useRef<string | null>(null);
-  guestBetIdRef.current = guestBetId;
-  const myBetIdsRef = useRef<Set<string>>(new Set());
-  const celebratedBetIdsRef = useRef<Set<string>>(new Set());
-  const crashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedTplIdRef = useRef<string | null>(null);
   selectedTplIdRef.current = selectedTplId;
-  const cloudElRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const streakElRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const scrollPhaseRef = useRef<number>(0);
-  const lastRafTsRef = useRef<number>(0);
-  const liveMultRef = useRef<number>(1.0);
-  const crashDisplayRef = useRef<typeof crashDisplay>(null);
-  crashDisplayRef.current = crashDisplay;
+
+  const serverMultRef = useRef<number>(1.0);
+  const displayMultRef = useRef<number>(1.0);
+  const serverStatusRef = useRef<"betting" | "flying" | "crashed">("betting");
+  const countdownMsRef = useRef<number>(0);
+  const flyAwayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flyAwayBannerRef = useRef<typeof flyAwayBanner>(null);
+  flyAwayBannerRef.current = flyAwayBanner;
+
+  const myBetIdsRef = useRef<Set<string>>(new Set());
+  const celebratedBetIdsRef = useRef<Set<string>>(new Set());
+  const simPlayersRef = useRef<SimPlayer[]>([]);
+  simPlayersRef.current = simPlayers;
+  const simRoundIdRef = useRef<string | null>(null);
 
   const triggerCelebration = useCallback(
     (betId: string, cashoutMultiplier: number, payoutAmount: number) => {
@@ -165,10 +262,9 @@ export function CrashGame({
 
   const loadRooms = useCallback(async () => {
     try {
-      const data = await apiFetch<{ config: CrashConfig; serverNow?: string; rooms: CrashRoom[] }>("/crash/rooms", { token });
-      if (data.serverNow) {
-        serverOffsetRef.current = new Date(data.serverNow).getTime() - Date.now();
-      }
+      const data = await apiFetch<{ config: CrashConfig; serverNow?: string; rooms: CrashRoom[] }>("/crash/rooms", {
+        token,
+      });
       setConfig(data.config);
       setRooms(data.rooms);
       setSelectedTplId((prev) => prev || data.rooms[0]?.template.id || null);
@@ -177,49 +273,112 @@ export function CrashGame({
     }
   }, [token]);
 
+  const loadLeaderboard = useCallback(async (filter: "top_wins" | "top_x" | "daily") => {
+    try {
+      const res = await apiFetch<{ filter: string; items: LeaderboardItem[] }>(
+        `/crash/leaderboard?filter=${filter}`,
+      );
+      setLeaderboard(res.items);
+    } catch {
+      /* ignore softly */
+    }
+  }, []);
+
   useEffect(() => {
     loadRooms();
-    void lottieCache.preload([
-      LOTTIE_ASSETS.ADDIS_JET_3D,
-      LOTTIE_ASSETS.ADDIS_JET_CRASH,
-      LOTTIE_ASSETS.BIG_WIN_BANNER,
-      LOTTIE_ASSETS.ETHIOPIA_BIRR_COINS,
-    ]);
+    void worldRef.current?.preloadSprites();
   }, [loadRooms]);
+
+  useEffect(() => {
+    if (sidebarTab === "top") {
+      loadLeaderboard(topFilter);
+    }
+  }, [sidebarTab, topFilter, loadLeaderboard]);
 
   useEffect(() => {
     setMusicOn(gameAudio.isMusicEnabled());
     return gameAudio.subscribe(() => setMusicOn(gameAudio.isMusicEnabled()));
   }, []);
 
+  const activeRoom = useMemo(
+    () => rooms.find((r) => r.template.id === selectedTplId) ?? rooms[0] ?? null,
+    [rooms, selectedTplId],
+  );
+
+  // Sync simulated live feed per round ID
+  useEffect(() => {
+    if (!activeRoom) return;
+    if (simRoundIdRef.current !== activeRoom.round.id) {
+      simRoundIdRef.current = activeRoom.round.id;
+      const feed = buildSimulatedFeed(activeRoom.round.id, activeRoom.template.minBet);
+      setSimPlayers(feed);
+      simPlayersRef.current = feed;
+      if (activeRoom.round.status === "betting" && !flyAwayBannerRef.current) {
+        serverStatusRef.current = "betting";
+        serverMultRef.current = 1.0;
+        displayMultRef.current = 1.0;
+        setDisplayMult(1.0);
+        worldRef.current?.resetRound();
+      }
+    }
+  }, [activeRoom?.round.id, activeRoom?.template.minBet, activeRoom?.round.status]);
+
+  // Reset visual state cleanly when switching rooms
+  useEffect(() => {
+    if (flyAwayTimerRef.current) {
+      clearTimeout(flyAwayTimerRef.current);
+      flyAwayTimerRef.current = null;
+    }
+    setFlyAwayBanner(null);
+    worldRef.current?.resetRound();
+    if (activeRoom) {
+      serverStatusRef.current = activeRoom.round.status;
+      const m = activeRoom.round.status === "flying" ? activeRoom.round.currentMultiplier : 1.0;
+      serverMultRef.current = m;
+      displayMultRef.current = m;
+      setDisplayMult(m);
+      if (activeRoom.round.status === "betting") {
+        const rem = Math.max(0, new Date(activeRoom.round.bettingEndsAt).getTime() - Date.now());
+        countdownMsRef.current = rem;
+        setCountdownSec(rem / 1000);
+      }
+    }
+  }, [selectedTplId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Clamp slot stakes when switching rooms
+  useEffect(() => {
+    if (!activeRoom) return;
+    const clampStake = (v: number) =>
+      Math.max(activeRoom.template.minBet, Math.min(activeRoom.template.maxBet, v));
+    setSlot1((s) => ({ ...s, amount: clampStake(s.amount) }));
+    setSlot2((s) => ({ ...s, amount: clampStake(s.amount) }));
+  }, [activeRoom?.template.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Authoritative WebSocket Stream (Zero-Trust: strictly driven by server events)
   useEffect(() => {
     const socket = io("/crash", { transports: ["websocket", "polling"] });
 
-    socket.on("crash:tick", (payload: { templateId: string; roundId: string; multiplier: number; multiplierBps: number }) => {
-      setRooms((prev) =>
-        prev.map((r) =>
-          r.template.id === payload.templateId && r.round.id === payload.roundId
-            ? {
-                ...r,
-                round: {
-                  ...r.round,
-                  status: "flying",
-                  currentMultiplier: payload.multiplier,
-                  currentMultiplierBps: payload.multiplierBps,
-                },
-              }
-            : r,
-        ),
-      );
-    });
+    socket.on(
+      "crash:countdown",
+      (payload: { templateId: string; roundId: string; remainingMs: number }) => {
+        if (payload.templateId !== selectedTplIdRef.current) return;
+        countdownMsRef.current = payload.remainingMs;
+        setCountdownSec(Math.max(0, payload.remainingMs / 1000));
+      },
+    );
 
     socket.on("crash:started", (payload: { templateId: string; roundId: string; startedAt: string }) => {
       if (payload.templateId === selectedTplIdRef.current) {
-        if (crashTimerRef.current) {
-          clearTimeout(crashTimerRef.current);
-          crashTimerRef.current = null;
+        if (flyAwayTimerRef.current) {
+          clearTimeout(flyAwayTimerRef.current);
+          flyAwayTimerRef.current = null;
         }
-        setCrashDisplay(null);
+        setFlyAwayBanner(null);
+        serverStatusRef.current = "flying";
+        serverMultRef.current = 1.0;
+        displayMultRef.current = 1.0;
+        setDisplayMult(1.0);
+        worldRef.current?.resetRound();
         gameAudio.playJetTakeoff();
         gameAudio.startJetEngine(1.0);
       }
@@ -232,26 +391,86 @@ export function CrashGame({
       );
     });
 
+    socket.on(
+      "crash:tick",
+      (payload: { templateId: string; roundId: string; multiplier: number; multiplierBps: number }) => {
+        if (payload.templateId === selectedTplIdRef.current) {
+          serverStatusRef.current = "flying";
+          serverMultRef.current = payload.multiplier;
+
+          // Trigger simulated live-feed parachute drops when authoritative server mult crosses target
+          let simChanged = false;
+          const updatedSim = simPlayersRef.current.map((sp) => {
+            if (!sp.cashedOut && payload.multiplier >= sp.targetMult) {
+              simChanged = true;
+              const payout = Math.floor(sp.betAmount * sp.targetMult);
+              worldRef.current?.spawnParachuteDrop(
+                sp.label,
+                `${(payout / 100).toFixed(2)} ETB`,
+                `${sp.targetMult.toFixed(2)}x`,
+                false,
+              );
+              return { ...sp, cashedOut: true, cashoutMult: sp.targetMult, payoutAmount: payout };
+            }
+            return sp;
+          });
+          if (simChanged) {
+            simPlayersRef.current = updatedSim;
+            setSimPlayers(updatedSim);
+          }
+        }
+
+        setRooms((prev) =>
+          prev.map((r) =>
+            r.template.id === payload.templateId && r.round.id === payload.roundId
+              ? {
+                  ...r,
+                  round: {
+                    ...r.round,
+                    status: "flying",
+                    currentMultiplier: payload.multiplier,
+                    currentMultiplierBps: payload.multiplierBps,
+                  },
+                }
+              : r,
+          ),
+        );
+      },
+    );
+
     socket.on("crash:crashed", (payload: { templateId: string; roundId: string; crashPoint: number }) => {
       if (payload.templateId === selectedTplIdRef.current) {
-        gameAudio.playCrashBoom();
-        const prog = Math.min(1, Math.log(Math.max(1, payload.crashPoint)) / Math.log(10));
-        const cx = 34 + prog * 318;
-        const cy = 186 - Math.pow(prog, 1.25) * 145;
-        setCrashDisplay({
+        // Instant UI lock & fly-away zoom on exact frame server crashes
+        serverStatusRef.current = "crashed";
+        serverMultRef.current = payload.crashPoint;
+        displayMultRef.current = payload.crashPoint;
+        setDisplayMult(payload.crashPoint);
+        gameAudio.stopJetEngine();
+        gameAudio.playJetTakeoff(); // Fly-away whoosh (no explosion)
+        worldRef.current?.triggerFlyAway();
+
+        setFlyAwayBanner({
           roundId: payload.roundId,
           templateId: payload.templateId,
           crashPoint: payload.crashPoint,
-          curveProgress: prog,
-          jetX: cx,
-          jetY: cy,
         });
-        if (crashTimerRef.current) clearTimeout(crashTimerRef.current);
-        crashTimerRef.current = setTimeout(() => {
-          setCrashDisplay(null);
-          crashTimerRef.current = null;
-        }, 2000);
+
+        // Clear any unsettled active slots on crash
+        setSlot1((s) => (s.roundId === payload.roundId ? { ...s, activeBetId: null } : s));
+        setSlot2((s) => (s.roundId === payload.roundId ? { ...s, activeBetId: null } : s));
+
+        if (flyAwayTimerRef.current) clearTimeout(flyAwayTimerRef.current);
+        flyAwayTimerRef.current = setTimeout(() => {
+          setFlyAwayBanner(null);
+          serverStatusRef.current = "betting";
+          serverMultRef.current = 1.0;
+          displayMultRef.current = 1.0;
+          setDisplayMult(1.0);
+          worldRef.current?.resetRound();
+          flyAwayTimerRef.current = null;
+        }, 2200);
       }
+
       setRooms((prev) =>
         prev.map((r) =>
           r.template.id === payload.templateId && r.round.id === payload.roundId
@@ -266,16 +485,23 @@ export function CrashGame({
       "crash:cashed_out",
       (payload: {
         betId: string;
+        templateId?: string;
+        playerLabel?: string;
         mode: "demo" | "real";
         cashoutMultiplier: number;
         payoutAmount: number;
         balanceAfter?: number;
       }) => {
-        setFloatingCashout({
-          text: `Cashed @ ${payload.cashoutMultiplier.toFixed(2)}x (+${formatEtb(payload.payoutAmount)})`,
-          key: Date.now(),
-        });
-        const isMyBet = payload.betId === guestBetIdRef.current || myBetIdsRef.current.has(payload.betId);
+        const isMyBet = myBetIdsRef.current.has(payload.betId);
+        if (!payload.templateId || payload.templateId === selectedTplIdRef.current) {
+          worldRef.current?.spawnParachuteDrop(
+            isMyBet ? "YOU" : payload.playerLabel || "Player",
+            `${(payload.payoutAmount / 100).toFixed(2)} ETB`,
+            `${payload.cashoutMultiplier.toFixed(2)}x`,
+            isMyBet,
+          );
+        }
+
         if (isMyBet) {
           gameAudio.playCashoutChing(payload.cashoutMultiplier);
           triggerCelebration(payload.betId, payload.cashoutMultiplier, payload.payoutAmount);
@@ -284,10 +510,10 @@ export function CrashGame({
           } else if (!token && payload.mode === "demo") {
             onDemoBalanceUpdate(demoBalanceRef.current + payload.payoutAmount);
           }
-          if (payload.betId === guestBetIdRef.current) {
-            setGuestBetId(null);
-          }
+          setSlot1((s) => (s.activeBetId === payload.betId ? { ...s, activeBetId: null } : s));
+          setSlot2((s) => (s.activeBetId === payload.betId ? { ...s, activeBetId: null } : s));
         }
+
         if (payload.mode === "real" && token) onWalletRefresh();
         loadRooms();
       },
@@ -298,115 +524,101 @@ export function CrashGame({
 
     return () => {
       socket.disconnect();
-      if (crashTimerRef.current) clearTimeout(crashTimerRef.current);
+      if (flyAwayTimerRef.current) clearTimeout(flyAwayTimerRef.current);
       gameAudio.stopJetEngine();
     };
   }, [loadRooms, token, onDemoBalanceUpdate, onWalletRefresh, triggerCelebration]);
 
-  const activeRoom = useMemo(
-    () => rooms.find((r) => r.template.id === selectedTplId) ?? rooms[0] ?? null,
-    [rooms, selectedTplId],
-  );
-
+  // Delta-time normalized 60/120 FPS Canvas render loop
   useEffect(() => {
     let rafId = 0;
-    lastRafTsRef.current = performance.now();
-    const step = (ts: number) => {
-      const dt = Math.min(0.05, Math.max(0, (ts - lastRafTsRef.current) / 1000));
-      lastRafTsRef.current = ts;
+    let lastTs = performance.now();
 
-      let currentMult = 1.0;
-      let isFlying = false;
-      let isCrashedState = Boolean(crashDisplayRef.current);
+    const frame = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
 
-      if (activeRoom) {
-        const nowAdjusted = Date.now() + serverOffsetRef.current;
-        if (activeRoom.round.status === "flying" && activeRoom.round.startedAt) {
-          isFlying = true;
-          const elapsedSec = Math.max(0, (nowAdjusted - new Date(activeRoom.round.startedAt).getTime()) / 1000);
-          const smooth = Math.min(
-            activeRoom.template.maxMultiplier,
-            Math.max(activeRoom.round.currentMultiplier, Math.exp(0.115 * elapsedSec)),
-          );
-          currentMult = smooth;
-          setLiveMult(smooth);
-        } else if (activeRoom.round.status === "crashed") {
-          isCrashedState = true;
-          currentMult = activeRoom.round.currentMultiplier;
-          setLiveMult(activeRoom.round.currentMultiplier);
-        } else {
-          setLiveMult(1.0);
-          const rem = Math.max(0, (new Date(activeRoom.round.bettingEndsAt).getTime() - nowAdjusted) / 1000);
-          setCountdownFloat(rem);
+      // Sync visual status strictly from server state
+      const isFlyAway = Boolean(
+        flyAwayBannerRef.current && flyAwayBannerRef.current.templateId === selectedTplIdRef.current,
+      );
+      const effectiveStatus: "betting" | "flying" | "crashed" = isFlyAway
+        ? "crashed"
+        : serverStatusRef.current;
+
+      // Smoothly interpolate toward latest authoritative server multiplier (never exceeding serverMult)
+      if (effectiveStatus === "flying") {
+        const target = serverMultRef.current;
+        const cur = displayMultRef.current;
+        const next = cur + (target - cur) * Math.min(1, dt * 16);
+        const clamped = Math.min(target, next);
+        displayMultRef.current = clamped;
+        setDisplayMult(clamped);
+      } else if (effectiveStatus === "betting" && countdownMsRef.current > 0) {
+        countdownMsRef.current = Math.max(0, countdownMsRef.current - dt * 1000);
+        setCountdownSec(countdownMsRef.current / 1000);
+      }
+
+      const canvas = canvasRef.current;
+      const world = worldRef.current;
+      if (canvas && world) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const rect = canvas.getBoundingClientRect();
+        const targetW = Math.max(320, Math.round(rect.width * dpr));
+        const targetH = Math.max(240, Math.round(rect.height * dpr));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.save();
+          ctx.scale(dpr, dpr);
+          world.render(ctx, rect.width, rect.height, dt, {
+            status: effectiveStatus,
+            serverMult:
+              effectiveStatus === "crashed"
+                ? flyAwayBannerRef.current?.crashPoint ?? serverMultRef.current
+                : serverMultRef.current,
+            timeSec: ts / 1000,
+          });
+          ctx.restore();
         }
       }
 
-      liveMultRef.current = currentMult;
-
-      // Smooth 60fps cloud & wind-streak acceleration (accelerates even faster at 10x+)
-      const speedFactor = isCrashedState
-        ? 0
-        : isFlying
-          ? currentMult >= 10
-            ? 5.2 + Math.min(3.5, (currentMult - 10) * 0.18)
-            : 1.0 + Math.log(Math.max(1, currentMult)) * 1.82
-          : 0.25;
-
-      scrollPhaseRef.current += dt * speedFactor * 26;
-
-      CLOUDS.forEach((c, idx) => {
-        const el = cloudElRefs.current[idx];
-        if (!el) return;
-        const pct = 112 - ((scrollPhaseRef.current * c.speedFactor + c.offset) % 140);
-        el.style.transform = `translate3d(${pct}%, 0, 0)`;
-      });
-
-      WIND_STREAKS.forEach((s, idx) => {
-        const el = streakElRefs.current[idx];
-        if (!el) return;
-        const pct = 110 - ((scrollPhaseRef.current * s.speedFactor + s.offset) % 135);
-        el.style.transform = `translate3d(${pct}%, 0, 0)`;
-      });
-
-      rafId = requestAnimationFrame(step);
+      rafId = requestAnimationFrame(frame);
     };
-    rafId = requestAnimationFrame(step);
+
+    rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [activeRoom]);
+  }, []);
 
+  // Keep serverStatusRef aligned when rooms load (e.g. joining mid-flight)
   useEffect(() => {
-    if (activeRoom) {
-      setBetAmount((prev) => {
-        if (prev < activeRoom.template.minBet) return activeRoom.template.minBet;
-        if (prev > activeRoom.template.maxBet) return activeRoom.template.maxBet;
-        return prev;
-      });
+    if (!activeRoom) return;
+    if (flyAwayBanner && flyAwayBanner.templateId === activeRoom.template.id) return;
+    serverStatusRef.current = activeRoom.round.status;
+    if (activeRoom.round.status === "flying") {
+      serverMultRef.current = Math.max(serverMultRef.current, activeRoom.round.currentMultiplier);
+    } else if (activeRoom.round.status === "betting") {
+      serverMultRef.current = 1.0;
+      displayMultRef.current = 1.0;
+      setDisplayMult(1.0);
     }
-  }, [activeRoom?.template.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeRoom, flyAwayBanner]);
 
-  const myActiveBet = useMemo(() => {
-    if (!activeRoom) return null;
-    return (
-      activeRoom.round.bets.find(
-        (b) => b.status === "active" && (b.isMine || (guestBetId && b.id === guestBetId)),
-      ) ?? null
-    );
-  }, [activeRoom, guestBetId]);
+  const visualStatus: "betting" | "flying" | "crashed" =
+    flyAwayBanner && flyAwayBanner.templateId === activeRoom?.template.id
+      ? "crashed"
+      : activeRoom?.round.status ?? "betting";
 
-  const status = activeRoom?.round.status ?? "betting";
-  const showingCrash = Boolean(crashDisplay && crashDisplay.templateId === activeRoom?.template.id);
-  const visualStatus: "betting" | "flying" | "crashed" = showingCrash ? "crashed" : status;
-
-  // Climb from 1x to 10x (0..1), then hold 40deg climb angle for 10x+
-  const p10 = visualStatus === "betting" ? 0 : Math.min(1, Math.log(Math.max(1, liveMult)) / Math.log(10));
-  const curveProgress = showingCrash && crashDisplay ? crashDisplay.curveProgress : p10;
-
+  // Dynamic audio intensity & rocket thruster modulation tied strictly to server status/multiplier
   useEffect(() => {
-    if (status === "flying" && !showingCrash) {
-      gameAudio.setIntensity(liveMult >= 2.0 ? "climax" : "tension");
+    if (visualStatus === "flying") {
+      gameAudio.setIntensity(displayMult >= 2.0 ? "climax" : "tension");
       if (sfxOn) {
-        gameAudio.startJetEngine(liveMult);
-        gameAudio.updateJetEngine(liveMult);
+        gameAudio.startJetEngine(displayMult);
+        gameAudio.updateJetEngine(displayMult);
       } else {
         gameAudio.stopJetEngine();
       }
@@ -414,26 +626,64 @@ export function CrashGame({
       gameAudio.setIntensity("calm");
       gameAudio.stopJetEngine();
     }
-  }, [status, showingCrash, liveMult, sfxOn]);
+  }, [visualStatus, displayMult, sfxOn]);
 
-  const jetX = showingCrash && crashDisplay ? crashDisplay.jetX : 34 + curveProgress * 318;
-  const jetY = showingCrash && crashDisplay ? crashDisplay.jetY : 186 - Math.pow(curveProgress, 1.25) * 145;
-  // jet_body.png artwork nose is ~34deg upward: +19deg CSS => 15deg start pitch; -6deg CSS => 40deg at 10x+
-  const bankAngle = visualStatus === "crashed" ? 0 : 19 - p10 * 25;
+  // Combined live bets for Players sidebar & active counter badge
+  const combinedBets = useMemo(() => {
+    const real = activeRoom?.round.bets ?? [];
+    const simMapped: CrashBetItem[] = simPlayers.map((sp) => ({
+      id: sp.id,
+      isMine: false,
+      playerLabel: sp.label,
+      mode: "real",
+      betAmount: sp.betAmount,
+      autoCashout: null,
+      cashoutMultiplier: sp.cashoutMult,
+      payoutAmount: sp.payoutAmount,
+      status: sp.cashedOut ? "cashed_out" : visualStatus === "crashed" ? "lost" : "active",
+    }));
+    return [...real, ...simMapped];
+  }, [activeRoom?.round.bets, simPlayers, visualStatus]);
 
-  const handlePlaceBet = async () => {
+  const totalWageredSantim = useMemo(
+    () => combinedBets.reduce((sum, b) => sum + b.betAmount, 0),
+    [combinedBets],
+  );
+
+  // Also restore active bet slot IDs if page reloaded while authenticated
+  useEffect(() => {
     if (!activeRoom) return;
+    const mineActive = activeRoom.round.bets.filter((b) => b.isMine && b.status === "active");
+    if (mineActive[0]) {
+      myBetIdsRef.current.add(mineActive[0].id);
+      setSlot1((s) =>
+        s.activeBetId ? s : { ...s, activeBetId: mineActive[0].id, roundId: activeRoom.round.id },
+      );
+    }
+    if (mineActive[1]) {
+      myBetIdsRef.current.add(mineActive[1].id);
+      setSlot2((s) =>
+        s.activeBetId ? s : { ...s, activeBetId: mineActive[1].id, roundId: activeRoom.round.id },
+      );
+    }
+  }, [activeRoom]);
+
+  const handlePlaceBet = async (slotNum: 1 | 2) => {
+    if (!activeRoom) return;
+    const slot = slotNum === 1 ? slot1 : slot2;
+    const setSlot = slotNum === 1 ? setSlot1 : setSlot2;
+
     if (mode === "real" && !token) {
       onRequireAuth();
       return;
     }
-    if (mode === "demo" && !token && demoBalance < betAmount) {
+    if (mode === "demo" && !token && demoBalance < slot.amount) {
       onToast("Demo balance too low — sign in or reset demo credits", true);
       return;
     }
-    setBusy(true);
+    setSlot((s) => ({ ...s, busy: true }));
     try {
-      const parsedAuto = useAuto ? Number(autoCashout) : null;
+      const parsedAuto = slot.useAuto ? Number(slot.autoCashout) : null;
       const res = await apiFetch<{
         betId: string;
         roundId: string;
@@ -445,34 +695,39 @@ export function CrashGame({
         body: JSON.stringify({
           roundId: activeRoom.round.id,
           mode,
-          betAmount,
+          betAmount: slot.amount,
           autoCashout: parsedAuto && parsedAuto >= 1.01 ? parsedAuto : null,
+          slot: slotNum,
         }),
       });
       gameAudio.playTileTap();
       if (mode === "demo") {
         if (res.balanceAfter !== undefined) onDemoBalanceUpdate(res.balanceAfter);
-        else onDemoBalanceUpdate(demoBalance - betAmount);
+        else onDemoBalanceUpdate(demoBalance - slot.amount);
       } else {
         await onWalletRefresh();
       }
       myBetIdsRef.current.add(res.betId);
-      setGuestBetId(res.betId);
-      setGuestBetRoundId(res.roundId);
+      setSlot((s) => ({ ...s, activeBetId: res.betId, roundId: res.roundId, busy: false }));
       await loadRooms();
-      onToast(`Ticket locked (${formatEtb(betAmount)}) — Addis Jet boarding!`);
+      onToast(`Bet #${slotNum} locked (${formatEtb(slot.amount)})!`);
     } catch (e) {
+      setSlot((s) => ({ ...s, busy: false }));
       onToast((e as Error).message, true);
-    } finally {
-      setBusy(false);
     }
   };
 
-  const handleCashout = async () => {
-    const betId = myActiveBet?.id || (guestBetRoundId === activeRoom?.round.id ? guestBetId : null);
-    if (!betId) return;
-    setBusy(true);
+  const handleCashout = async (slotNum: 1 | 2) => {
+    // Instant client-side lock guard if already crashed/flew away
+    if (visualStatus !== "flying") return;
+
+    const slot = slotNum === 1 ? slot1 : slot2;
+    const setSlot = slotNum === 1 ? setSlot1 : setSlot2;
+    if (!slot.activeBetId || !slot.roundId) return;
+
+    setSlot((s) => ({ ...s, busy: true }));
     try {
+      // Zero-Trust: send ONLY betId + roundId; server computes exact multiplier & payout
       const res = await apiFetch<{
         cashoutMultiplier: number;
         payoutAmount: number;
@@ -481,10 +736,13 @@ export function CrashGame({
       }>("/crash/cashout", {
         method: "POST",
         token,
-        body: JSON.stringify({ betId }),
+        body: JSON.stringify({
+          betId: slot.activeBetId,
+          roundId: slot.roundId,
+        }),
       });
       gameAudio.playCashoutChing(res.cashoutMultiplier);
-      triggerCelebration(betId, res.cashoutMultiplier, res.payoutAmount);
+      triggerCelebration(slot.activeBetId, res.cashoutMultiplier, res.payoutAmount);
       setConfetti(true);
       setTimeout(() => setConfetti(false), 2600);
       if (res.mode === "demo") {
@@ -493,13 +751,12 @@ export function CrashGame({
       } else {
         await onWalletRefresh();
       }
-      setGuestBetId(null);
+      setSlot((s) => ({ ...s, activeBetId: null, busy: false }));
       await loadRooms();
       onToast(`Cashed out @ ${res.cashoutMultiplier.toFixed(2)}x! Won ${formatEtb(res.payoutAmount)}`);
     } catch (e) {
+      setSlot((s) => ({ ...s, busy: false }));
       onToast((e as Error).message, true);
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -507,17 +764,145 @@ export function CrashGame({
     if (!activeRoom) return [1000, 2000, 5000, 10000];
     const min = activeRoom.template.minBet;
     const max = activeRoom.template.maxBet;
-    return [min, min * 2, min * 5, min * 10].filter((v) => v <= max);
+    return [1000, 2000, 5000, 10000].filter((v) => v >= min && v <= max).length >= 3
+      ? [1000, 2000, 5000, 10000].filter((v) => v >= min && v <= max)
+      : [min, min * 2, min * 5, min * 10].filter((v) => v <= max);
   }, [activeRoom]);
 
   const clearCelebration = useCallback(() => setCelebration(null), []);
+
+  const renderBetCard = (slotNum: 1 | 2, slot: BetSlotState, setSlot: React.Dispatch<React.SetStateAction<BetSlotState>>) => {
+    const lockedOut = visualStatus === "crashed";
+    const hasActiveBet = Boolean(slot.activeBetId);
+    const activeBetObj = activeRoom?.round.bets.find((b) => b.id === slot.activeBetId) ?? null;
+    const betAmt = activeBetObj?.betAmount ?? slot.amount;
+    const canBetNow = activeRoom?.round.status === "betting" && !hasActiveBet && !slot.busy;
+    const canCashoutNow = visualStatus === "flying" && hasActiveBet && !slot.busy && !lockedOut;
+
+    return (
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 space-y-2.5 shadow-sm">
+        <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          <span>{dualMode ? `Bet #${slotNum} (${mode.toUpperCase()})` : `Stake (${mode.toUpperCase()})`}</span>
+          <span className="font-mono-num text-amber-600 dark:text-[#F5B82E]">{formatEtb(slot.amount)}</span>
+        </div>
+
+        {/* ETB Quick-Stake Chips + 1/2 / 2x */}
+        <div className="flex flex-wrap items-center gap-1">
+          {chipAmounts.map((amt) => (
+            <button
+              key={amt}
+              disabled={hasActiveBet}
+              onClick={() => setSlot((s) => ({ ...s, amount: amt }))}
+              className={`px-2 py-1 rounded text-[11px] font-bold font-mono-num border transition ${
+                slot.amount === amt
+                  ? "bg-[#F5B82E] text-slate-950 border-amber-400"
+                  : "bg-slate-100 dark:bg-[#07090F] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10"
+              }`}
+            >
+              {(amt / 100).toFixed(0)}
+            </button>
+          ))}
+          <button
+            disabled={hasActiveBet || !activeRoom}
+            onClick={() =>
+              activeRoom &&
+              setSlot((s) => ({
+                ...s,
+                amount: Math.max(activeRoom.template.minBet, Math.floor(s.amount / 2 / 100) * 100),
+              }))
+            }
+            className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
+          >
+            1/2
+          </button>
+          <button
+            disabled={hasActiveBet || !activeRoom}
+            onClick={() =>
+              activeRoom &&
+              setSlot((s) => ({
+                ...s,
+                amount: Math.min(activeRoom.template.maxBet, s.amount * 2),
+              }))
+            }
+            className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
+          >
+            2x
+          </button>
+        </div>
+
+        {/* Auto Cashout Row + Primary CTA */}
+        <div className="grid grid-cols-12 gap-2 items-center">
+          <div className="col-span-5 space-y-1">
+            <label className="flex items-center justify-between text-[10px] font-bold text-slate-500 dark:text-slate-400">
+              <span>Auto Cashout</span>
+              <input
+                type="checkbox"
+                checked={slot.useAuto}
+                disabled={hasActiveBet}
+                onChange={(e) => setSlot((s) => ({ ...s, useAuto: e.target.checked }))}
+                className="accent-[#F5B82E]"
+              />
+            </label>
+            <input
+              type="number"
+              step="0.1"
+              min="1.01"
+              max="1000"
+              disabled={!slot.useAuto || hasActiveBet}
+              value={slot.autoCashout}
+              onChange={(e) => setSlot((s) => ({ ...s, autoCashout: e.target.value }))}
+              className="w-full bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded px-2 py-1.5 text-xs font-mono-num font-bold text-slate-900 dark:text-white disabled:opacity-40"
+            />
+          </div>
+
+          <div className="col-span-7">
+            {lockedOut && hasActiveBet ? (
+              <button
+                disabled
+                className="w-full py-3 rounded-lg bg-slate-800/80 border border-rose-500/40 text-rose-400 font-black text-xs cursor-not-allowed flex items-center justify-center gap-1.5 opacity-80"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                LOCKED (FLEW AWAY)
+              </button>
+            ) : hasActiveBet && visualStatus === "flying" ? (
+              <button
+                disabled={!canCashoutNow}
+                onClick={() => handleCashout(slotNum)}
+                className="w-full py-3 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
+              >
+                <Coins className="w-4 h-4" />
+                CASH OUT {formatEtb(Math.floor((betAmt * Math.round(displayMult * 10000)) / 10000))}
+              </button>
+            ) : hasActiveBet && activeRoom?.round.status === "betting" ? (
+              <div className="w-full py-3 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-xs text-center">
+                Locked ({formatEtb(betAmt)})
+              </div>
+            ) : (
+              <button
+                disabled={!canBetNow}
+                onClick={() => handlePlaceBet(slotNum)}
+                className="w-full py-3 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-black text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
+              >
+                {lockedOut ? <Lock className="w-4 h-4" /> : <Zap className="w-4 h-4" />}
+                {activeRoom?.round.status === "betting"
+                  ? `BET ${formatEtb(slot.amount)}`
+                  : lockedOut
+                    ? "FLEW AWAY"
+                    : "IN FLIGHT…"}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="space-y-3">
       <ConfettiCannon active={confetti} />
       <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
-      {/* Compact Single-Row Room + Mode + Audio Strip */}
+      {/* Header: Room Tier Tabs + Dual Bet Toggle + Audio + Demo/Real Balance */}
       <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white mr-1">
@@ -534,7 +919,7 @@ export function CrashGame({
                   : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-amber-400/60"
               }`}
             >
-              {r.template.name.replace(" Jet", "")}
+              {r.template.name}
               <span className="ml-1 opacity-75 font-mono-num">
                 ({(r.template.minBet / 100).toFixed(0)}–{(r.template.maxBet / 100).toFixed(0)})
               </span>
@@ -543,6 +928,18 @@ export function CrashGame({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => setDualMode((v) => !v)}
+            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+              dualMode
+                ? "bg-violet-500/20 border-violet-400/50 text-violet-300"
+                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-500 dark:text-slate-300"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            {dualMode ? "Dual Bet ON" : "Dual Bet"}
+          </button>
+
           <button
             onClick={() => {
               const next = !sfxOn;
@@ -558,6 +955,7 @@ export function CrashGame({
             {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
             SFX
           </button>
+
           <button
             onClick={() => setMusicOn(gameAudio.toggleMusic())}
             className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
@@ -596,373 +994,296 @@ export function CrashGame({
 
       {activeRoom && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          {/* Left 9 Cols: Immersive Custom Runway/Jet Stage + Compact Unified Control Dock */}
-          <div className="lg:col-span-9 space-y-2.5">
-            {/* Stage with Custom /images/crash-bg.jpg */}
+          {/* Left 8 Cols: Multi-Stage Parallax Canvas + Betting Panel(s) */}
+          <div className="lg:col-span-8 space-y-2.5">
             <div
               className={`relative rounded-xl border-2 ${
-                visualStatus === "crashed" ? "border-rose-500/70 animate-mine-shake" : "border-amber-500/40"
-              } overflow-hidden min-h-[270px] sm:min-h-[320px] flex flex-col justify-between shadow-2xl bg-[#070B14]`}
+                visualStatus === "crashed" ? "border-rose-500/70" : "border-amber-500/40"
+              } overflow-hidden h-[300px] sm:h-[350px] flex flex-col justify-between shadow-2xl bg-[#070B14]`}
             >
-              {/* Custom Runway & Jet Background Image */}
-              <div
-                className={`absolute inset-0 bg-cover bg-center transition-transform duration-1000 ${
-                  visualStatus === "flying" ? "scale-105" : "scale-100"
-                }`}
-                style={{ backgroundImage: "url('/images/crash-bg.jpg')" }}
-              />
-              {/* Readability & Altitude Vignette Overlay */}
-              <div
-                className={`absolute inset-0 transition-colors duration-700 ${
-                  visualStatus === "crashed"
-                    ? "bg-gradient-to-t from-rose-950/85 via-slate-950/55 to-rose-950/60"
-                    : visualStatus === "flying"
-                      ? "bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-slate-950/55"
-                      : "bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-slate-950/55"
-                }`}
-              />
+              {/* 60/120 FPS Delta-Time Multi-Stage Canvas */}
+              <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />
 
-              {/* RAF-Driven Accelerating Parallax Clouds & Supersonic Speed Streaks */}
-              <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                {CLOUDS.map((c, idx) => (
-                  <div
-                    key={c.id}
-                    ref={(el) => {
-                      cloudElRefs.current[idx] = el;
-                    }}
-                    className="absolute inset-x-0 will-change-transform"
-                    style={{
-                      top: c.top,
-                      opacity: visualStatus === "flying" ? c.opacity * (liveMult >= 10 ? 1.8 : 1.35) : c.opacity * 0.75,
-                    }}
-                  >
-                    <svg width={120 * c.scale} height={48 * c.scale} viewBox="0 0 130 54" fill="none" aria-hidden="true">
-                      <path
-                        d="M25 44 H105 C115 44 122 37 122 28 C122 20 115 14 107 14 C104 6 95 2 85 4 C78 -1 64 0 58 9 C50 6 39 10 36 19 C25 19 17 26 17 34 C17 40 20 44 25 44 Z"
-                        fill="white"
-                      />
-                    </svg>
-                  </div>
-                ))}
-
-                {visualStatus === "flying" &&
-                  WIND_STREAKS.map((s, idx) => (
-                    <div
-                      key={s.id}
-                      ref={(el) => {
-                        streakElRefs.current[idx] = el;
-                      }}
-                      className="absolute inset-x-0 will-change-transform"
-                      style={{
-                        top: s.top,
-                        opacity: liveMult >= 10 ? 0.55 : Math.min(0.35, Math.max(0.08, (liveMult - 1) * 0.04)),
-                      }}
-                    >
-                      <div
-                        className="h-[2px] rounded-full bg-gradient-to-r from-amber-200/80 via-sky-200/60 to-transparent"
-                        style={{ width: `${s.width * (liveMult >= 10 ? 1.55 : 1)}px` }}
-                      />
-                    </div>
-                  ))}
-              </div>
-
-              {/* Top Overlay Bar: Compact Recent History Pills */}
+              {/* Top Overlay: Color-Coded History Pill Bar */}
               <div className="relative z-20 flex items-center justify-between gap-2 px-3 pt-2.5">
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                  {activeRoom.history.slice(0, 12).map((h) => (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                  {activeRoom.history.slice(0, 14).map((h) => (
                     <span
                       key={h.id}
                       className={`px-2 py-0.5 rounded-full text-[10px] font-mono-num font-black shrink-0 border backdrop-blur-sm ${
                         h.crashPoint >= 10
-                          ? "bg-amber-500/30 border-amber-300/70 text-amber-200"
+                          ? "bg-amber-500/35 border-amber-300/80 text-amber-200"
                           : h.crashPoint >= 2
-                            ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
-                            : "bg-rose-500/25 border-rose-400/50 text-rose-200"
+                            ? "bg-emerald-500/30 border-emerald-400/70 text-emerald-200"
+                            : "bg-indigo-500/30 border-purple-400/60 text-purple-200"
                       }`}
                     >
                       {h.crashPoint.toFixed(2)}x
                     </span>
                   ))}
                 </div>
-                {floatingCashout && (
-                  <span
-                    key={floatingCashout.key}
-                    className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-black text-[11px] shadow-lg shrink-0 animate-float-badge"
-                  >
-                    {floatingCashout.text}
-                  </span>
-                )}
+                <span className="shrink-0 px-2 py-0.5 rounded bg-slate-950/65 border border-white/10 text-[10px] font-bold text-slate-300">
+                  {displayMult > 5.0
+                    ? "Deep Space"
+                    : displayMult > 3.0
+                      ? "Cloud Layer"
+                      : "Runway Ascent"}
+                </span>
               </div>
 
-              {/* 60 FPS Curve & 3D Lottie Jet Overlay */}
-              <div className="relative z-10 w-full h-48 sm:h-56">
-                <svg viewBox="0 0 400 215" className="w-full h-full" preserveAspectRatio="none">
-                  <defs>
-                    <linearGradient id="crashAreaGradBg" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={visualStatus === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
-                      <stop offset="100%" stopColor={visualStatus === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-
-                  {visualStatus !== "betting" && (
-                    <>
-                      <path
-                        d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY} L ${jetX} 186 Z`}
-                        fill="url(#crashAreaGradBg)"
-                      />
-                      <path
-                        d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY}`}
-                        fill="none"
-                        stroke={visualStatus === "crashed" ? "#EF4444" : "#FACC15"}
-                        strokeWidth="4"
-                        strokeLinecap="round"
-                      />
-                    </>
-                  )}
-                </svg>
-
-                {/* Addis Jet 3D Lottie / 2s Crash Explosion Lottie bound to live curve coordinates */}
-                <div
-                  className="absolute pointer-events-none will-change-transform"
-                  style={{
-                    left: `${(jetX / 400) * 100}%`,
-                    top: `${(jetY / 215) * 100}%`,
-                    transform:
-                      visualStatus === "crashed"
-                        ? "translate(-50%, -50%)"
-                        : `translate(-50%, -50%) rotate(${bankAngle}deg)`,
-                  }}
-                >
-                  {visualStatus === "crashed" ? (
-                    <div className="w-36 h-36 sm:w-44 sm:h-44">
-                      <CachedLottie
-                        key={`${crashDisplay?.roundId ?? activeRoom.round.id}-crash`}
-                        src={LOTTIE_ASSETS.ADDIS_JET_CRASH}
-                        loop={false}
-                        autoplay
-                        speed={0.3}
-                        holdLastFrame
-                        renderer="svg"
-                        className="w-full h-full"
-                      />
-                    </div>
-                  ) : (
-                    <div className="w-24 h-24 sm:w-32 sm:h-32">
-                      <CachedLottie
-                        src={LOTTIE_ASSETS.ADDIS_JET_3D}
-                        loop
-                        autoplay
-                        renderer="svg"
-                        className="w-full h-full drop-shadow-[0_6px_18px_rgba(245,184,46,0.45)]"
-                      />
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Center Live Multiplier / Boarding HUD */}
-              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
+              {/* Center Viewport Readout directly below aircraft */}
+              <div className="relative z-20 flex-1 flex flex-col items-center justify-end pb-10 sm:pb-12 pointer-events-none">
                 {visualStatus === "betting" ? (
-                  <div className="text-center space-y-1.5 bg-slate-950/75 px-6 py-3.5 rounded-xl border border-amber-400/45 backdrop-blur-md shadow-2xl">
-                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-300">
-                      <Clock className="w-3.5 h-3.5 animate-spin" />
-                      Takeoff in
-                    </div>
-                    <div className="text-3xl sm:text-4xl font-black font-mono-num text-white">
-                      {countdownFloat.toFixed(1)}s
+                  <div className="text-center space-y-1 bg-slate-950/75 px-5 py-2.5 rounded-xl border border-amber-400/45 backdrop-blur-md shadow-2xl">
+                    <div className="text-[11px] font-black uppercase tracking-widest text-amber-300">
+                      TAKEOFF IN {countdownSec.toFixed(1)}s
                     </div>
                     <div className="w-40 h-1.5 bg-white/15 rounded-full overflow-hidden mx-auto">
                       <div
                         className="h-full bg-gradient-to-r from-[#F5B82E] to-emerald-400 transition-all duration-75"
                         style={{
-                          width: `${Math.min(100, (countdownFloat / activeRoom.template.bettingWindowSec) * 100)}%`,
+                          width: `${Math.min(100, (countdownSec / activeRoom.template.bettingWindowSec) * 100)}%`,
                         }}
                       />
                     </div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-mono-num font-bold text-slate-300">
+                      <Users className="w-3 h-3 text-[#F5B82E]" />
+                      {combinedBets.length} Active Bets • {formatEtb(totalWageredSantim)}
+                    </div>
+                  </div>
+                ) : visualStatus === "crashed" ? (
+                  <div className="text-center space-y-1 bg-slate-950/60 px-6 py-2.5 rounded-2xl border border-rose-500/50 backdrop-blur-sm">
+                    <div className="text-sm sm:text-base font-black uppercase tracking-widest text-rose-400">
+                      Flew Away!
+                    </div>
+                    <div className="text-5xl sm:text-6xl font-black font-mono-num tracking-tight text-rose-500 drop-shadow-[0_6px_20px_rgba(0,0,0,0.95)]">
+                      {(flyAwayBanner?.crashPoint ?? displayMult).toFixed(2)}x
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 text-[10px] font-mono-num font-bold text-slate-300">
+                      <Users className="w-3 h-3 text-rose-400" />
+                      {combinedBets.length} Bets Settled
+                    </div>
                   </div>
                 ) : (
-                  <div className="text-center bg-slate-950/35 px-5 py-2 rounded-2xl backdrop-blur-[2px]">
-                    <div
-                      className={`text-5xl sm:text-6xl font-black font-mono-num tracking-tight drop-shadow-[0_6px_22px_rgba(0,0,0,0.95)] ${
-                        visualStatus === "crashed"
-                          ? "text-rose-500"
-                          : liveMult >= 5
-                            ? "text-emerald-400"
-                            : "text-[#F5B82E]"
-                      }`}
-                    >
-                      {(showingCrash && crashDisplay ? crashDisplay.crashPoint : liveMult).toFixed(2)}x
+                  <div className="text-center space-y-1">
+                    <div className="text-5xl sm:text-6xl font-black font-mono-num tracking-tight text-white drop-shadow-[0_6px_22px_rgba(0,0,0,0.95)]">
+                      {displayMult.toFixed(2)}x
                     </div>
-                    <div
-                      className={`mt-0.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                        visualStatus === "crashed"
-                          ? "bg-rose-500/30 text-rose-200 border border-rose-400/50"
-                          : "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
-                      }`}
-                    >
-                      {visualStatus === "crashed"
-                        ? "FLEW AWAY • CRASHED!"
-                        : liveMult >= 10
-                          ? "SUPERSONIC CRUISE 40°"
-                          : "ADDIS JET FLYING"}
+                    <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-slate-950/70 border border-white/15 text-[10px] font-mono-num font-bold text-slate-200 backdrop-blur-sm">
+                      <Users className="w-3 h-3 text-emerald-400" />
+                      {combinedBets.length} Active Bets • {formatEtb(totalWageredSantim)}
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* Compact Bottom Info Bar */}
-              <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-950/70 backdrop-blur-sm border-t border-white/10 text-[10px] text-slate-300">
+              {/* Provably Fair Hash Footer */}
+              <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-950/75 backdrop-blur-sm border-t border-white/10 text-[10px] text-slate-300">
                 <span className="inline-flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3 text-emerald-400" />
-                  Hash: <code className="font-mono">{activeRoom.round.serverSeedHash.slice(0, 14)}…</code>
+                  Provably Fair Hash: <code className="font-mono">{activeRoom.round.serverSeedHash.slice(0, 16)}…</code>
                 </span>
-                <span>RTP {((config?.targetRtpBps ?? 9600) / 100).toFixed(1)}% · Max {activeRoom.template.maxMultiplier}x</span>
+                <span>
+                  RTP {((config?.targetRtpBps ?? 9600) / 100).toFixed(1)}% · Max {activeRoom.template.maxMultiplier}x
+                </span>
               </div>
             </div>
 
-            {/* Compact Horizontal Bet Control Dock */}
-            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 shadow-sm grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-              {/* Stake Chips + 1/2 / 2x */}
-              <div className="md:col-span-5 space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  <span>Stake ({mode.toUpperCase()})</span>
-                  <span className="font-mono-num text-amber-600 dark:text-[#F5B82E]">{formatEtb(betAmount)}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1">
-                  {chipAmounts.map((amt) => (
-                    <button
-                      key={amt}
-                      disabled={Boolean(myActiveBet)}
-                      onClick={() => setBetAmount(amt)}
-                      className={`px-2 py-1 rounded text-[11px] font-bold font-mono-num border transition ${
-                        betAmount === amt
-                          ? "bg-[#F5B82E] text-slate-950 border-amber-400"
-                          : "bg-slate-100 dark:bg-[#07090F] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10"
-                      }`}
-                    >
-                      {(amt / 100).toFixed(0)}
-                    </button>
-                  ))}
-                  <button
-                    disabled={Boolean(myActiveBet)}
-                    onClick={() => setBetAmount(Math.max(activeRoom.template.minBet, Math.floor(betAmount / 2 / 100) * 100))}
-                    className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
-                  >
-                    1/2
-                  </button>
-                  <button
-                    disabled={Boolean(myActiveBet)}
-                    onClick={() => setBetAmount(Math.min(activeRoom.template.maxBet, betAmount * 2))}
-                    className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
-                  >
-                    2x
-                  </button>
-                </div>
-              </div>
-
-              {/* Auto-Cashout */}
-              <div className="md:col-span-3 space-y-1">
-                <label className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                  <span>Auto Cashout</span>
-                  <input
-                    type="checkbox"
-                    checked={useAuto}
-                    onChange={(e) => setUseAuto(e.target.checked)}
-                    className="accent-[#F5B82E]"
-                  />
-                </label>
-                <div className="flex items-center gap-1">
-                  <input
-                    type="number"
-                    step="0.1"
-                    min="1.01"
-                    max="1000"
-                    disabled={!useAuto}
-                    value={autoCashout}
-                    onChange={(e) => setAutoCashout(e.target.value)}
-                    className="w-full bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded px-2 py-1 text-xs font-mono-num font-bold text-slate-900 dark:text-white disabled:opacity-40"
-                  />
-                  {["2.00", "5.00"].map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      disabled={!useAuto}
-                      onClick={() => setAutoCashout(p)}
-                      className="px-1.5 py-1 rounded bg-slate-200 dark:bg-white/10 text-[10px] font-mono-num font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40"
-                    >
-                      {p}x
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Action CTA */}
-              <div className="md:col-span-4">
-                {myActiveBet && status === "flying" ? (
-                  <button
-                    disabled={busy}
-                    onClick={handleCashout}
-                    className="w-full py-3 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 text-slate-950 font-black text-sm shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                  >
-                    <Coins className="w-4 h-4" />
-                    CASH OUT {formatEtb(Math.floor((myActiveBet.betAmount * Math.round(liveMult * 10000)) / 10000))}
-                  </button>
-                ) : myActiveBet && status === "betting" ? (
-                  <div className="w-full py-3 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-xs text-center">
-                    Locked ({formatEtb(myActiveBet.betAmount)}) · {countdownFloat.toFixed(1)}s
-                  </div>
-                ) : (
-                  <button
-                    disabled={busy || status !== "betting"}
-                    onClick={handlePlaceBet}
-                    className="w-full py-3 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm shadow-md transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
-                  >
-                    <Zap className="w-4 h-4" />
-                    {status === "betting" ? `BET ${formatEtb(betAmount)}` : "IN FLIGHT…"}
-                  </button>
-                )}
-              </div>
+            {/* Single or Dual Independent Bet Control Panels */}
+            <div className={`grid gap-2.5 ${dualMode ? "grid-cols-1 md:grid-cols-2" : "grid-cols-1"}`}>
+              {renderBetCard(1, slot1, setSlot1)}
+              {dualMode && renderBetCard(2, slot2, setSlot2)}
             </div>
           </div>
 
-          {/* Right 3 Cols: Compact Live Players Feed */}
-          <div className="lg:col-span-3 bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 space-y-2 shadow-sm flex flex-col">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-white/10 pb-2">
-              <span className="inline-flex items-center gap-1.5">
-                <Users className="w-3.5 h-3.5 text-[#F5B82E]" />
-                Live Bets
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono-num text-[10px]">
-                {activeRoom.round.bets.length}
-              </span>
+          {/* Right 4 Cols: 3-Tab Drawer (Players | Rounds | Top) */}
+          <div className="lg:col-span-4 bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 space-y-2.5 shadow-sm flex flex-col">
+            {/* Drawer Tabs */}
+            <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#07090F] p-1 rounded-lg border border-slate-200 dark:border-white/10 text-[11px] font-bold">
+              <button
+                onClick={() => setSidebarTab("players")}
+                className={`py-1.5 rounded flex items-center justify-center gap-1 transition ${
+                  sidebarTab === "players"
+                    ? "bg-[#F5B82E] text-slate-950 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-white"
+                }`}
+              >
+                <Users className="w-3.5 h-3.5" />
+                Players
+              </button>
+              <button
+                onClick={() => setSidebarTab("rounds")}
+                className={`py-1.5 rounded flex items-center justify-center gap-1 transition ${
+                  sidebarTab === "rounds"
+                    ? "bg-[#F5B82E] text-slate-950 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-white"
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                Rounds
+              </button>
+              <button
+                onClick={() => setSidebarTab("top")}
+                className={`py-1.5 rounded flex items-center justify-center gap-1 transition ${
+                  sidebarTab === "top"
+                    ? "bg-[#F5B82E] text-slate-950 shadow-sm"
+                    : "text-slate-600 dark:text-slate-400 hover:text-white"
+                }`}
+              >
+                <Trophy className="w-3.5 h-3.5" />
+                Top
+              </button>
             </div>
-            <div className="flex-1 max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
-              {activeRoom.round.bets.length === 0 ? (
-                <div className="py-8 text-center text-slate-400">Waiting for bets…</div>
-              ) : (
-                activeRoom.round.bets.map((b) => (
-                  <div
-                    key={b.id}
-                    className={`py-1.5 flex items-center justify-between gap-1 ${
-                      b.isMine ? "bg-amber-500/10 px-1.5 rounded" : ""
-                    }`}
-                  >
-                    <span className="font-semibold text-slate-900 dark:text-white truncate">
-                      {b.isMine ? "You" : b.playerLabel}
-                    </span>
-                    <div className="font-mono-num text-right shrink-0">
-                      <span className="text-slate-600 dark:text-slate-300">{(b.betAmount / 100).toFixed(0)}</span>
-                      {b.status === "cashed_out" && (
-                        <span className="ml-1.5 text-emerald-500 font-bold">
-                          @{b.cashoutMultiplier?.toFixed(2)}x
-                        </span>
-                      )}
-                      {b.status === "lost" && <span className="ml-1.5 text-rose-500 font-bold">✕</span>}
+
+            {sidebarTab === "players" && (
+              <>
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1">
+                  <span>{combinedBets.length} Active Bets</span>
+                  <span className="font-mono-num text-[#F5B82E]">{formatEtb(totalWageredSantim)}</span>
+                </div>
+                <div className="flex-1 max-h-[380px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
+                  {combinedBets.map((b, idx) => (
+                    <div
+                      key={b.id}
+                      className={`py-2 px-1.5 flex items-center justify-between gap-2 ${
+                        b.isMine
+                          ? "bg-amber-500/10 rounded"
+                          : b.status === "cashed_out"
+                            ? "bg-emerald-500/5"
+                            : ""
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
+                            b.isMine
+                              ? "bg-[#F5B82E] text-slate-950"
+                              : AVATAR_COLORS[idx % AVATAR_COLORS.length]
+                          }`}
+                        >
+                          {(b.isMine ? "Y" : b.playerLabel[0] || "P").toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                            {b.isMine ? "You" : b.playerLabel}
+                          </div>
+                          <div className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
+                            {formatEtb(b.betAmount)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0 font-mono-num">
+                        {b.status === "cashed_out" && b.cashoutMultiplier ? (
+                          <div className="space-y-0.5">
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/50 text-emerald-400 font-black text-[10px]">
+                              {b.cashoutMultiplier.toFixed(2)}x
+                            </span>
+                            <div className="text-emerald-400 font-bold text-[10px]">
+                              +{formatEtb(b.payoutAmount)}
+                            </div>
+                          </div>
+                        ) : b.status === "lost" ? (
+                          <span className="text-rose-400 font-bold text-[10px]">Flew Away</span>
+                        ) : (
+                          <span className="text-slate-400 text-[10px]">In flight</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))
-              )}
-            </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {sidebarTab === "rounds" && (
+              <div className="flex-1 max-h-[410px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
+                {activeRoom.history.length === 0 ? (
+                  <div className="py-10 text-center text-slate-400">No settled rounds yet</div>
+                ) : (
+                  activeRoom.history.map((h) => (
+                    <div key={h.id} className="py-2 px-1 flex items-center justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-[10px] text-slate-400">
+                          Hash {h.serverSeedHash.slice(0, 10)}…
+                        </div>
+                        <div className="text-[10px] text-slate-500">
+                          {h.crashedAt ? new Date(h.crashedAt).toLocaleTimeString() : "Settled"}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full font-mono-num font-black text-[11px] border ${
+                          h.crashPoint >= 10
+                            ? "bg-amber-500/25 border-amber-400/60 text-amber-300"
+                            : h.crashPoint >= 2
+                              ? "bg-emerald-500/20 border-emerald-400/60 text-emerald-400"
+                              : "bg-indigo-500/20 border-purple-400/50 text-purple-300"
+                        }`}
+                      >
+                        {h.crashPoint.toFixed(2)}x
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            {sidebarTab === "top" && (
+              <div className="space-y-2 flex-1 flex flex-col">
+                <div className="grid grid-cols-3 gap-1 text-[10px] font-bold">
+                  {(
+                    [
+                      { id: "top_wins", label: "Top Wins" },
+                      { id: "top_x", label: "Top X" },
+                      { id: "daily", label: "Daily" },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setTopFilter(f.id)}
+                      className={`py-1 rounded border transition ${
+                        topFilter === f.id
+                          ? "bg-amber-500/20 border-amber-400/60 text-amber-300"
+                          : "bg-slate-50 dark:bg-[#07090F] border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-400"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 max-h-[370px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
+                  {leaderboard.length === 0 ? (
+                    <div className="py-10 text-center text-slate-400">
+                      Cash out a winning flight to claim #1!
+                    </div>
+                  ) : (
+                    leaderboard.map((item, idx) => (
+                      <div key={item.id} className="py-2 px-1 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-5 h-5 rounded-full bg-amber-500/20 text-[#F5B82E] font-black text-[10px] flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 dark:text-white truncate">
+                              {item.playerLabel}
+                            </div>
+                            <div className="text-[10px] text-slate-500 truncate">{item.roomName}</div>
+                          </div>
+                        </div>
+                        <div className="text-right font-mono-num shrink-0">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-black text-[10px]">
+                            {item.cashoutMultiplier.toFixed(2)}x
+                          </span>
+                          <div className="font-bold text-[#F5B82E] text-[10px]">
+                            {formatEtb(item.payoutAmount)}
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

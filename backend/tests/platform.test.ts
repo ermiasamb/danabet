@@ -442,6 +442,38 @@ describe("Danabet Core Platform Tests", () => {
       betAmount: openRoom.template.minBet,
     });
     expect(guestBet.mode).toBe("demo");
+
+    // Dual-bet support: 2 active bets allowed per user per round, 3rd rejected
+    const dual1 = await crashSvc.placeBet({
+      roundId: openRoom.round.id,
+      userId: p.user.id,
+      mode: "demo",
+      betAmount: openRoom.template.minBet,
+    });
+    const dual2 = await crashSvc.placeBet({
+      roundId: openRoom.round.id,
+      userId: p.user.id,
+      mode: "demo",
+      betAmount: openRoom.template.minBet,
+    });
+    expect(dual1.betId).not.toBe(dual2.betId);
+    await expect(
+      crashSvc.placeBet({
+        roundId: openRoom.round.id,
+        userId: p.user.id,
+        mode: "demo",
+        betAmount: openRoom.template.minBet,
+      }),
+    ).rejects.toThrow(/Maximum 2 active bets/);
+
+    // Server-authoritative post-crash rejection
+    await db()
+      .prepare("UPDATE CrashRound SET status = 'flying', startedAt = ?, crashPointBps = 15000 WHERE id = ?")
+      .run(new Date(Date.now() - 25000).toISOString(), openRoom.round.id);
+    await expect(crashSvc.cashoutBet(dual1.betId, p.user.id, openRoom.round.id)).rejects.toThrow(/flew away/i);
+
+    const lb = await crashSvc.getCrashLeaderboard("top_wins");
+    expect(lb.items.length).toBeGreaterThanOrEqual(1);
     expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
   });
 

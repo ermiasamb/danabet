@@ -714,12 +714,19 @@ export function createApiRouter(
     res.json(await crashSvc.getRoomsOverview(userId));
   }));
 
+  router.get("/crash/leaderboard", asyncHandler(async (req, res) => {
+    const filter =
+      req.query.filter === "top_x" || req.query.filter === "daily" ? req.query.filter : "top_wins";
+    res.json(await crashSvc.getCrashLeaderboard(filter));
+  }));
+
   router.post("/crash/bet", walletMutationLimiter, asyncHandler(async (req, res) => {
     const body = z.object({
       roundId: z.string().min(1),
       mode: z.enum(["demo", "real"]).default("demo"),
       betAmount: z.number().int().positive().max(10_000_000),
       autoCashout: z.number().min(1.01).max(1000).nullable().optional(),
+      slot: z.union([z.literal(1), z.literal(2)]).optional(),
     }).parse(req.body);
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
     const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
@@ -731,14 +738,18 @@ export function createApiRouter(
       autoCashout: body.autoCashout ?? null,
       idempotencyKey: idemp,
     });
-    emitCrash(bet.templateId, "crash:bet_placed", bet);
+    emitCrash(bet.templateId, "crash:bet_placed", { ...bet, slot: body.slot ?? 1 });
     res.status(201).json(bet);
   }));
 
   router.post("/crash/cashout", walletMutationLimiter, asyncHandler(async (req, res) => {
-    const body = z.object({ betId: z.string().min(1) }).parse(req.body);
+    // Zero-Trust: strictly accept ONLY betId (and optional roundId); never trust client multiplier/timestamp
+    const body = z.object({
+      betId: z.string().min(1),
+      roundId: z.string().min(1).optional(),
+    }).strict().parse(req.body);
     const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
-    const result = await crashSvc.cashoutBet(body.betId, userId);
+    const result = await crashSvc.cashoutBet(body.betId, userId, body.roundId);
     const round = await db().prepare("SELECT templateId FROM CrashRound WHERE id = ?").get<{ templateId: string }>(result.roundId);
     if (round) emitCrash(round.templateId, "crash:cashed_out", { ...result, templateId: round.templateId });
     res.json(result);
