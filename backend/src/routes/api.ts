@@ -248,18 +248,6 @@ export function createApiRouter(
     res.status(201).json(doc);
   }));
 
-  router.post("/me/self-exclude", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
-    const body = z.object({ days: z.number().int().min(1).max(365), reason: z.string().optional() }).parse(req.body);
-    const until = new Date(Date.now() + body.days * 86400 * 1000).toISOString();
-    const id = newId();
-    await db()
-      .prepare("INSERT INTO SelfExclusion (id, userId, until, reason) VALUES (?, ?, ?, ?)")
-      .run(id, req.auth!.sub, until, body.reason ?? null);
-    await db().prepare("UPDATE User SET status = 'self_excluded', updatedAt = ? WHERE id = ?").run(nowIso(), req.auth!.sub);
-    await audit({ actorType: "user", actorId: req.auth!.sub, action: "user.self_exclude", after: { days: body.days, until }, req });
-    res.status(201).json({ id, until });
-  }));
-
   // ---------- Wallet ----------
   router.get("/wallet", requireAuth, requireRole("player"), asyncHandler(async (req, res) => {
     const w = await ledgerSvc.getWallet(req.auth!.sub);

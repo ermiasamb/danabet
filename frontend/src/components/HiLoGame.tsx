@@ -15,6 +15,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { slotAudio } from "@/lib/slotAudio";
+import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
 type HiLoSuit = "S" | "H" | "D" | "C";
@@ -147,6 +148,11 @@ export function HiLoGame({
 
   const activeBalance = mode === "real" ? walletSpendable : demoBalance;
   const isPlaying = session?.status === "active";
+
+  useEffect(() => {
+    if (!isPlaying) gameAudio.setIntensity("calm");
+    else gameAudio.setIntensity((session?.stepIndex ?? 0) >= 2 ? "climax" : "tension");
+  }, [isPlaying, session?.stepIndex]);
 
   const handleStart = async () => {
     if (busy) return;

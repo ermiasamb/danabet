@@ -117,7 +117,7 @@ export function CrashGame({
   const [busy, setBusy] = useState(false);
   const [confetti, setConfetti] = useState(false);
   const [sfxOn, setSfxOn] = useState(true);
-  const [musicOn, setMusicOn] = useState(false);
+  const [musicOn, setMusicOn] = useState(() => gameAudio.isMusicEnabled());
 
   // 60 FPS interpolated state
   const [liveMult, setLiveMult] = useState<number>(1.0);
@@ -152,9 +152,8 @@ export function CrashGame({
   }, [loadRooms]);
 
   useEffect(() => {
-    return () => {
-      gameAudio.stopMusic();
-    };
+    setMusicOn(gameAudio.isMusicEnabled());
+    return gameAudio.subscribe(() => setMusicOn(gameAudio.isMusicEnabled()));
   }, []);
 
   useEffect(() => {
@@ -289,6 +288,14 @@ export function CrashGame({
 
   const status = activeRoom?.round.status ?? "betting";
   const curveProgress = status === "betting" ? 0 : Math.min(1, Math.log(Math.max(1, liveMult)) / Math.log(14));
+
+  useEffect(() => {
+    if (status === "flying") {
+      gameAudio.setIntensity(liveMult >= 2.0 ? "climax" : "tension");
+    } else {
+      gameAudio.setIntensity("calm");
+    }
+  }, [status, liveMult]);
   const jetX = 32 + curveProgress * 318;
   const jetY = 185 - Math.pow(curveProgress, 1.25) * 145;
   const bankAngle = status === "crashed" ? 28 : status === "flying" ? -12 - curveProgress * 10 : 0;

@@ -100,12 +100,6 @@ export async function loginPlayer(phoneRaw: string, password: string) {
   }>(phone);
   if (!user) throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid phone or password");
   if (user.status === "suspended") throw new ApiError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
-  if (user.status === "self_excluded") throw new ApiError(403, "SELF_EXCLUDED", "Account is self-excluded");
-
-  const activeExcl = await db()
-    .prepare("SELECT until FROM SelfExclusion WHERE userId = ? AND until > ? LIMIT 1")
-    .get<{ until: string }>(user.id, nowIso());
-  if (activeExcl) throw new ApiError(403, "SELF_EXCLUDED", `Self-excluded until ${activeExcl.until}`);
 
   const ok = await bcrypt.compare(password, user.passwordHash);
   if (!ok) throw new ApiError(401, "INVALID_CREDENTIALS", "Invalid phone or password");

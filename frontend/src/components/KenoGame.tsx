@@ -232,6 +232,16 @@ export function KenoGame({
   const drawnSet = useMemo(() => new Set(visibleDrawn), [visibleDrawn]);
   const liveHitsCount = useMemo(() => picks.filter((p) => drawnSet.has(p)).length, [picks, drawnSet]);
 
+  useEffect(() => {
+    if (drawing) {
+      gameAudio.setIntensity("climax");
+    } else if (localTickets.some((t) => t.status === "pending")) {
+      gameAudio.setIntensity("tension");
+    } else {
+      gameAudio.setIntensity("calm");
+    }
+  }, [drawing, localTickets]);
+
   const toggleNumber = (n: number) => {
     if (drawing) return;
     gameAudio.playNumberSelect();

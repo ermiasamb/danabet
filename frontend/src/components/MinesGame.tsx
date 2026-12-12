@@ -115,6 +115,14 @@ export function MinesGame({
 
   const isActive = session?.status === "active";
 
+  useEffect(() => {
+    if (!isActive) {
+      gameAudio.setIntensity("calm");
+    } else {
+      gameAudio.setIntensity((session?.revealedTiles.length ?? 0) >= 2 ? "climax" : "tension");
+    }
+  }, [isActive, session?.revealedTiles.length]);
+
   const upcomingSteps = useMemo(() => {
     const curCount = isActive && session ? session.revealedTiles.length : 0;
     const activeMines = isActive && session ? session.mineCount : mineCount;

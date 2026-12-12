@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift, ArrowUpDown, Dices } from "lucide-react";
+import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift, ArrowUpDown, Dices, Music, VolumeX } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
+import { gameAudio } from "@/lib/gameAudio";
 import { BingoHall } from "@/components/BingoHall";
 import { DemoSlot } from "@/components/DemoSlot";
 import { HiLoGame } from "@/components/HiLoGame";
@@ -87,6 +88,7 @@ export default function DanabetHome() {
   const [ageConfirmed, setAgeConfirmed] = useState(true);
   const [authLoading, setAuthLoading] = useState(false);
   const [kycRef, setKycRef] = useState("");
+  const [musicOn, setMusicOn] = useState(true);
 
   const showToast = useCallback((msg: string, isError = false) => {
     setToast({ msg, isError });
@@ -137,7 +139,36 @@ export default function DanabetHome() {
       setToken(savedTok);
       refreshProfile(savedTok);
     }
+
+    const savedMusic = safeGetStorage("danabet_music");
+    if (savedMusic === "off") {
+      gameAudio.setMusicEnabled(false);
+      setMusicOn(false);
+    } else {
+      gameAudio.setMusicEnabled(true);
+      setMusicOn(true);
+    }
+
+    const unsubAudio = gameAudio.subscribe(() => {
+      setMusicOn(gameAudio.isMusicEnabled());
+    });
+
+    const unlockAudio = () => {
+      gameAudio.unlockAndStartIfEnabled();
+    };
+    window.addEventListener("pointerdown", unlockAudio, { once: true });
+    window.addEventListener("keydown", unlockAudio, { once: true });
+
+    return () => {
+      unsubAudio();
+      window.removeEventListener("pointerdown", unlockAudio);
+      window.removeEventListener("keydown", unlockAudio);
+    };
   }, [refreshProfile, applyTheme]);
+
+  useEffect(() => {
+    gameAudio.setScene(tab);
+  }, [tab]);
 
   const toggleLocale = async () => {
     const next: Locale = locale === "en" ? "am" : "en";
@@ -530,8 +561,24 @@ export default function DanabetHome() {
               </button>
             </nav>
 
-            {/* Right Integrated Gold [User Icon | Balance] & Green [Wallet+] Cluster */}
+            {/* Right Integrated Music + Gold [User Icon | Balance] & Green [Wallet+] Cluster */}
             <div className="ml-auto flex items-stretch shrink-0">
+              <button
+                onClick={() => {
+                  const next = gameAudio.toggleMusic();
+                  safeSetStorage("danabet_music", next ? "on" : "off");
+                  setMusicOn(next);
+                }}
+                title={musicOn ? "Dynamic Music ON (Click to Mute)" : "Dynamic Music OFF (Click to Play)"}
+                aria-label="Toggle Dynamic Background Music"
+                className={`px-2 sm:px-2.5 py-1.5 flex items-center gap-1 border-l border-white/10 text-[10px] font-black uppercase tracking-wider transition ${
+                  musicOn ? "text-[#F5B82E] bg-amber-400/10 hover:bg-amber-400/20" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {musicOn ? <Music className="w-3.5 h-3.5 animate-pulse" /> : <VolumeX className="w-3.5 h-3.5" />}
+                <span className="hidden xl:inline">{musicOn ? "MUSIC" : "MUTED"}</span>
+              </button>
+
               {/* Combined Gold Capsule: User Icon | Live Balance */}
               <div className="flex items-stretch bg-gradient-to-b from-[#FFE680] via-[#F5B82E] to-[#C8820A] text-slate-950 border-l-2 border-amber-200/80 shadow-inner">
                 <button

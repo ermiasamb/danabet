@@ -19,6 +19,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
 import { slotAudio } from "@/lib/slotAudio";
+import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 import { BarSymbolId, SlotSymbolArtwork } from "@/components/SlotIcons";
 
@@ -111,6 +112,10 @@ export function DemoSlot({
   const [speed, setSpeed] = useState<SpinSpeed>("normal");
   const [soundOn, setSoundOn] = useState(true);
   const [spinning, setSpinning] = useState(false);
+
+  useEffect(() => {
+    gameAudio.setIntensity(spinning ? "climax" : "calm");
+  }, [spinning]);
   const [reelSpinning, setReelSpinning] = useState<[boolean, boolean, boolean]>([false, false, false]);
   const [reelLanding, setReelLanding] = useState<[number, number, number]>([0, 0, 0]);
   const [lastWin, setLastWin] = useState<{

@@ -26,6 +26,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
 import { bingoAudio, numberToAmharicText, VoiceLangMode } from "@/lib/bingoAudio";
+import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
 interface BingoCard {
@@ -371,6 +372,16 @@ export function BingoHall({
   }, [token, onToast, triggerWinCelebration]);
 
   const activeRound = useMemo(() => rounds.find((r) => r.id === selectedId) ?? displayRounds[0] ?? null, [rounds, displayRounds, selectedId]);
+
+  useEffect(() => {
+    if (activeRound?.status === "drawing") {
+      gameAudio.setIntensity("climax");
+    } else if ((activeRound?.myCards?.length ?? 0) > 0) {
+      gameAudio.setIntensity("tension");
+    } else {
+      gameAudio.setIntensity("calm");
+    }
+  }, [activeRound?.status, activeRound?.myCards?.length]);
   const countdown = useCountdown(activeRound?.status === "lobby" ? activeRound.startsAt : null);
 
   // Dynamic fast polling (1.2s when drawing or about to start; 3.5s in calm lobby)

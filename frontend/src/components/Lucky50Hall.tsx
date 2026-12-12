@@ -7,6 +7,7 @@ import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 import { slotAudio } from "@/lib/slotAudio";
+import { gameAudio } from "@/lib/gameAudio";
 
 interface Lucky50Room {
   template: {
@@ -136,6 +137,16 @@ export function Lucky50Hall({
   }, [activeRoom]);
 
   // Animated drum number while status === 'drawing'
+  useEffect(() => {
+    if (activeRoom?.round.status === "drawing") {
+      gameAudio.setIntensity("climax");
+    } else if ((activeRoom?.round.myNumbers.length ?? 0) > 0) {
+      gameAudio.setIntensity("tension");
+    } else {
+      gameAudio.setIntensity("calm");
+    }
+  }, [activeRoom?.round.status, activeRoom?.round.myNumbers.length]);
+
   useEffect(() => {
     if (activeRoom?.round.status !== "drawing") return;
     const timer = setInterval(() => {
