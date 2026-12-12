@@ -9,7 +9,6 @@ import {
   Zap,
   Clock,
   Users,
-  Sparkles,
   Volume2,
   VolumeX,
   Music,
@@ -69,24 +68,9 @@ interface CrashConfig {
 }
 
 const CLOUDS = [
-  { id: 1, top: "14%", scale: 1.1, opacity: 0.22, cls: "animate-cloud-slow", delay: "-4s" },
-  { id: 2, top: "32%", scale: 0.78, opacity: 0.16, cls: "animate-cloud-med", delay: "-9s" },
-  { id: 3, top: "56%", scale: 1.25, opacity: 0.2, cls: "animate-cloud-slow", delay: "-15s" },
-  { id: 4, top: "22%", scale: 0.65, opacity: 0.14, cls: "animate-cloud-fast", delay: "-2s" },
-  { id: 5, top: "70%", scale: 0.9, opacity: 0.18, cls: "animate-cloud-med", delay: "-6s" },
-];
-
-const STARS = [
-  { x: 12, y: 12, r: 1.4 },
-  { x: 24, y: 26, r: 1.0 },
-  { x: 37, y: 9, r: 1.6 },
-  { x: 52, y: 19, r: 1.2 },
-  { x: 66, y: 11, r: 1.5 },
-  { x: 78, y: 28, r: 1.1 },
-  { x: 89, y: 15, r: 1.7 },
-  { x: 18, y: 44, r: 1.0 },
-  { x: 61, y: 39, r: 1.3 },
-  { x: 84, y: 48, r: 1.2 },
+  { id: 1, top: "14%", scale: 0.95, opacity: 0.16, cls: "animate-cloud-slow", delay: "-4s" },
+  { id: 2, top: "36%", scale: 0.72, opacity: 0.12, cls: "animate-cloud-med", delay: "-9s" },
+  { id: 3, top: "62%", scale: 1.05, opacity: 0.14, cls: "animate-cloud-fast", delay: "-2s" },
 ];
 
 export function CrashGame({
@@ -119,7 +103,6 @@ export function CrashGame({
   const [sfxOn, setSfxOn] = useState(true);
   const [musicOn, setMusicOn] = useState(() => gameAudio.isMusicEnabled());
 
-  // 60 FPS interpolated state
   const [liveMult, setLiveMult] = useState<number>(1.0);
   const [countdownFloat, setCountdownFloat] = useState<number>(0);
 
@@ -240,7 +223,6 @@ export function CrashGame({
     [rooms, selectedTplId],
   );
 
-  // Smooth 60fps local animation loop synced with server clock
   useEffect(() => {
     let rafId = 0;
     const step = () => {
@@ -296,21 +278,10 @@ export function CrashGame({
       gameAudio.setIntensity("calm");
     }
   }, [status, liveMult]);
-  const jetX = 32 + curveProgress * 318;
-  const jetY = 185 - Math.pow(curveProgress, 1.25) * 145;
-  const bankAngle = status === "crashed" ? 28 : status === "flying" ? -12 - curveProgress * 10 : 0;
 
-  // Dynamic sky atmosphere by altitude
-  const skyTheme =
-    status === "crashed"
-      ? "from-[#1A080C] via-[#280D16] to-[#110609]"
-      : liveMult >= 10
-        ? "from-[#1A0D2E] via-[#2B1248] to-[#0C192E]"
-        : liveMult >= 4
-          ? "from-[#0A1026] via-[#131F44] to-[#0E2B38]"
-          : liveMult >= 2
-            ? "from-[#091224] via-[#0F1E3D] to-[#13294B]"
-            : "from-[#0B1222] via-[#13203A] to-[#1E2B48]";
+  const jetX = 34 + curveProgress * 318;
+  const jetY = 186 - Math.pow(curveProgress, 1.25) * 145;
+  const bankAngle = status === "crashed" ? 28 : status === "flying" ? -12 - curveProgress * 10 : 0;
 
   const handlePlaceBet = async () => {
     if (!activeRoom) return;
@@ -396,77 +367,70 @@ export function CrashGame({
     if (!activeRoom) return [1000, 2000, 5000, 10000];
     const min = activeRoom.template.minBet;
     const max = activeRoom.template.maxBet;
-    return [min, min * 2, min * 5, min * 10, min * 25].filter((v) => v <= max);
+    return [min, min * 2, min * 5, min * 10].filter((v) => v <= max);
   }, [activeRoom]);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <ConfettiCannon active={confetti} />
 
-      {/* Top Room + Audio + Mode Bar */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1.5 mr-2">
+      {/* Compact Single-Row Room + Mode + Audio Strip */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white mr-1">
             <Plane className="w-4 h-4 text-[#F5B82E]" />
-            <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white">
-              Addis Jet 3D
-            </span>
-          </div>
+            Addis Jet
+          </span>
           {rooms.map((r) => (
             <button
               key={r.template.id}
               onClick={() => setSelectedTplId(r.template.id)}
-              className={`px-3 py-1.5 rounded text-xs font-bold border transition ${
+              className={`px-2.5 py-1 rounded text-[11px] font-bold border transition ${
                 activeRoom?.template.id === r.template.id
-                  ? "bg-gradient-to-r from-[#F5B82E] to-amber-400 border-amber-300 text-slate-950 shadow"
+                  ? "bg-[#F5B82E] border-amber-300 text-slate-950 shadow-sm"
                   : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-amber-400/60"
               }`}
             >
-              <span>{r.template.name}</span>
-              <span className="ml-1.5 opacity-75 font-mono-num text-[10px]">
+              {r.template.name.replace(" Jet", "")}
+              <span className="ml-1 opacity-75 font-mono-num">
                 ({(r.template.minBet / 100).toFixed(0)}–{(r.template.maxBet / 100).toFixed(0)})
               </span>
             </button>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Audio & Music Toggles */}
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             onClick={() => {
               const next = !sfxOn;
               setSfxOn(next);
               gameAudio.setSfxEnabled(next);
             }}
-            title={sfxOn ? "Mute SFX" : "Enable SFX"}
-            className={`px-2.5 py-1.5 rounded border text-xs font-bold inline-flex items-center gap-1 transition ${
+            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
               sfxOn
                 ? "bg-amber-500/15 border-amber-400/40 text-amber-500"
                 : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
             }`}
           >
             {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            <span>SFX</span>
+            SFX
           </button>
-
           <button
             onClick={() => setMusicOn(gameAudio.toggleMusic())}
-            title="Toggle Ambient Sky Music"
-            className={`px-2.5 py-1.5 rounded border text-xs font-bold inline-flex items-center gap-1 transition ${
+            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
               musicOn
-                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-400"
-                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-500 dark:text-slate-400"
+                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-400"
+                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
             }`}
           >
             <Music className="w-3.5 h-3.5" />
-            <span>{musicOn ? "Music On" : "Music"}</span>
+            {musicOn ? "Music" : "Muted"}
           </button>
 
-          {/* Demo / Real Switch */}
-          <div className="flex bg-slate-100 dark:bg-[#07090F] p-1 rounded border border-slate-200 dark:border-white/10 text-xs font-bold">
+          <div className="flex bg-slate-100 dark:bg-[#07090F] p-0.5 rounded border border-slate-200 dark:border-white/10 text-[11px] font-bold">
             <button
               onClick={() => setMode("demo")}
-              className={`px-3 py-1 rounded transition ${
+              className={`px-2.5 py-1 rounded transition ${
                 mode === "demo" ? "bg-[#F5B82E] text-slate-950" : "text-slate-600 dark:text-slate-400"
               }`}
             >
@@ -477,7 +441,7 @@ export function CrashGame({
                 if (!token) onRequireAuth();
                 else setMode("real");
               }}
-              className={`px-3 py-1 rounded transition ${
+              className={`px-2.5 py-1 rounded transition ${
                 mode === "real" ? "bg-emerald-500 text-slate-950" : "text-slate-600 dark:text-slate-400"
               }`}
             >
@@ -487,38 +451,35 @@ export function CrashGame({
         </div>
       </div>
 
-      {/* Main Crash Stage */}
       {activeRoom && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <div className="lg:col-span-8 space-y-3">
-            {/* History Pills */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-              <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-400 shrink-0 mr-1">
-                History:
-              </span>
-              {activeRoom.history.map((h) => (
-                <span
-                  key={h.id}
-                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono-num font-black shrink-0 border ${
-                    h.crashPoint >= 10
-                      ? "bg-amber-500/25 border-amber-300/60 text-amber-300 shadow-[0_0_10px_rgba(245,184,46,0.3)]"
-                      : h.crashPoint >= 2
-                        ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-300"
-                        : "bg-rose-500/20 border-rose-500/40 text-rose-400"
-                  }`}
-                >
-                  {h.crashPoint.toFixed(2)}x
-                </span>
-              ))}
-            </div>
-
-            {/* 3D Animated Flight Cockpit Stage */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          {/* Left 9 Cols: Immersive Custom Runway/Jet Stage + Compact Unified Control Dock */}
+          <div className="lg:col-span-9 space-y-2.5">
+            {/* Stage with Custom /images/crash-bg.jpg */}
             <div
               className={`relative rounded-xl border-2 ${
-                status === "crashed" ? "border-rose-500/60 animate-mine-shake" : "border-amber-500/35"
-              } bg-gradient-to-br ${skyTheme} p-4 sm:p-6 overflow-hidden min-h-[300px] sm:min-h-[340px] flex flex-col justify-between shadow-2xl transition-colors duration-700`}
+                status === "crashed" ? "border-rose-500/70 animate-mine-shake" : "border-amber-500/40"
+              } overflow-hidden min-h-[270px] sm:min-h-[320px] flex flex-col justify-between shadow-2xl bg-[#070B14]`}
             >
-              {/* Animated Parallax Clouds */}
+              {/* Custom Runway & Jet Background Image */}
+              <div
+                className={`absolute inset-0 bg-cover bg-center transition-transform duration-1000 ${
+                  status === "flying" ? "scale-105" : "scale-100"
+                }`}
+                style={{ backgroundImage: "url('/images/crash-bg.jpg')" }}
+              />
+              {/* Readability & Altitude Vignette Overlay */}
+              <div
+                className={`absolute inset-0 transition-colors duration-700 ${
+                  status === "crashed"
+                    ? "bg-gradient-to-t from-rose-950/85 via-slate-950/55 to-rose-950/60"
+                    : status === "flying"
+                      ? "bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-slate-950/55"
+                      : "bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-slate-950/55"
+                }`}
+              />
+
+              {/* Parallax Cloud Wisps */}
               <div className="absolute inset-0 pointer-events-none overflow-hidden">
                 {CLOUDS.map((c) => (
                   <div
@@ -526,18 +487,12 @@ export function CrashGame({
                     className={`absolute left-0 ${c.cls}`}
                     style={{
                       top: c.top,
-                      opacity: status === "flying" ? c.opacity * 1.4 : c.opacity * 0.6,
+                      opacity: status === "flying" ? c.opacity * 1.45 : c.opacity * 0.7,
                       animationDelay: c.delay,
                       animationPlayState: status === "crashed" ? "paused" : "running",
                     }}
                   >
-                    <svg
-                      width={130 * c.scale}
-                      height={54 * c.scale}
-                      viewBox="0 0 130 54"
-                      fill="none"
-                      aria-hidden="true"
-                    >
+                    <svg width={120 * c.scale} height={48 * c.scale} viewBox="0 0 130 54" fill="none" aria-hidden="true">
                       <path
                         d="M25 44 H105 C115 44 122 37 122 28 C122 20 115 14 107 14 C104 6 95 2 85 4 C78 -1 64 0 58 9 C50 6 39 10 36 19 C25 19 17 26 17 34 C17 40 20 44 25 44 Z"
                         fill="white"
@@ -547,77 +502,70 @@ export function CrashGame({
                 ))}
               </div>
 
-              {/* Floating Cashout Callout */}
-              {floatingCashout && (
-                <div
-                  key={floatingCashout.key}
-                  className="absolute top-4 right-4 z-20 px-3 py-1.5 rounded-full bg-emerald-500/90 text-slate-950 font-black text-xs shadow-lg animate-float-badge"
-                >
-                  {floatingCashout.text}
+              {/* Top Overlay Bar: Compact Recent History Pills */}
+              <div className="relative z-20 flex items-center justify-between gap-2 px-3 pt-2.5">
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                  {activeRoom.history.slice(0, 12).map((h) => (
+                    <span
+                      key={h.id}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-mono-num font-black shrink-0 border backdrop-blur-sm ${
+                        h.crashPoint >= 10
+                          ? "bg-amber-500/30 border-amber-300/70 text-amber-200"
+                          : h.crashPoint >= 2
+                            ? "bg-emerald-500/25 border-emerald-400/60 text-emerald-200"
+                            : "bg-rose-500/25 border-rose-400/50 text-rose-200"
+                      }`}
+                    >
+                      {h.crashPoint.toFixed(2)}x
+                    </span>
+                  ))}
                 </div>
-              )}
+                {floatingCashout && (
+                  <span
+                    key={floatingCashout.key}
+                    className="px-2.5 py-0.5 rounded-full bg-emerald-500 text-slate-950 font-black text-[11px] shadow-lg shrink-0 animate-float-badge"
+                  >
+                    {floatingCashout.text}
+                  </span>
+                )}
+              </div>
 
-              {/* Trajectory + 3D Perspective Jet SVG */}
-              <svg viewBox="0 0 400 215" className="relative z-10 w-full h-56 sm:h-64" preserveAspectRatio="none">
+              {/* 60 FPS Curve & 3D Jet Overlay */}
+              <svg viewBox="0 0 400 215" className="relative z-10 w-full h-48 sm:h-56" preserveAspectRatio="none">
                 <defs>
-                  <linearGradient id="crashAreaGrad3d" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.42" />
+                  <linearGradient id="crashAreaGradBg" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
                     <stop offset="100%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
                   </linearGradient>
-                  <linearGradient id="jetBodyGrad" x1="0" y1="0" x2="1" y2="1">
+                  <linearGradient id="jetBodyGradBg" x1="0" y1="0" x2="1" y2="1">
                     <stop offset="0%" stopColor="#FFFBEB" />
                     <stop offset="45%" stopColor="#F5B82E" />
                     <stop offset="100%" stopColor="#B45309" />
                   </linearGradient>
-                  <radialGradient id="explosionGrad" cx="50%" cy="50%" r="50%">
+                  <radialGradient id="explosionGradBg" cx="50%" cy="50%" r="50%">
                     <stop offset="0%" stopColor="#FEF08A" stopOpacity="0.95" />
                     <stop offset="45%" stopColor="#EF4444" stopOpacity="0.7" />
                     <stop offset="100%" stopColor="#EF4444" stopOpacity="0" />
                   </radialGradient>
                 </defs>
 
-                {/* Altitude Stars */}
-                {STARS.map((s, idx) => (
-                  <circle
-                    key={idx}
-                    cx={`${s.x}%`}
-                    cy={`${s.y}%`}
-                    r={s.r}
-                    fill="#FEF08A"
-                    opacity={liveMult >= 2 ? 0.55 : 0.22}
-                  />
-                ))}
-
-                {/* Horizon & Altitude Reference Grid */}
-                {[45, 92, 138, 185].map((y, idx) => (
-                  <g key={y}>
-                    <line x1="20" y1={y} x2="385" y2={y} stroke="rgba(255,255,255,0.08)" strokeWidth="1" strokeDasharray="4 4" />
-                    <text x="6" y={y + 3} fontSize="8" fill="rgba(255,255,255,0.35)" fontFamily="monospace">
-                      {["10x", "5x", "2x", "1x"][idx]}
-                    </text>
-                  </g>
-                ))}
-
                 {status !== "betting" && (
                   <>
-                    {/* Glowing Area Under Curve */}
                     <path
-                      d={`M 32 185 Q ${32 + curveProgress * 200} 185 ${jetX} ${jetY} L ${jetX} 185 Z`}
-                      fill="url(#crashAreaGrad3d)"
+                      d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY} L ${jetX} 186 Z`}
+                      fill="url(#crashAreaGradBg)"
                     />
-                    {/* Neon Curve Stroke */}
                     <path
-                      d={`M 32 185 Q ${32 + curveProgress * 200} 185 ${jetX} ${jetY}`}
+                      d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY}`}
                       fill="none"
                       stroke={status === "crashed" ? "#EF4444" : "#FACC15"}
                       strokeWidth="4"
                       strokeLinecap="round"
                     />
 
-                    {/* 3D Perspective Jet or Crash Shockwave */}
                     {status === "crashed" ? (
                       <g transform={`translate(${jetX - 24}, ${jetY - 24})`}>
-                        <circle cx="24" cy="24" r="24" fill="url(#explosionGrad)" />
+                        <circle cx="24" cy="24" r="24" fill="url(#explosionGradBg)" />
                         <path
                           d="M24 3 L28 16 L41 12 L32 23 L44 31 L29 31 L31 44 L22 33 L10 40 L16 27 L4 22 L17 17 Z"
                           fill="#FACC15"
@@ -627,31 +575,17 @@ export function CrashGame({
                       </g>
                     ) : (
                       <g transform={`translate(${jetX - 26}, ${jetY - 18}) rotate(${bankAngle}, 26, 18)`}>
-                        {/* Plasma Afterburner */}
-                        <path
-                          d="M 4 17 L -18 13 L -12 17 L -20 20 L 4 21 Z"
-                          fill="#38BDF8"
-                          className="animate-afterburner"
-                        />
-                        <path
-                          d="M 5 18 L -11 16 L -8 19 L 5 20 Z"
-                          fill="#FEF08A"
-                          className="animate-afterburner"
-                        />
-                        {/* Far Wing (3D depth) */}
+                        <path d="M 4 17 L -18 13 L -12 17 L -20 20 L 4 21 Z" fill="#38BDF8" className="animate-afterburner" />
+                        <path d="M 5 18 L -11 16 L -8 19 L 5 20 Z" fill="#FEF08A" className="animate-afterburner" />
                         <path d="M 18 14 L 10 3 L 28 12 Z" fill="#92400E" />
-                        {/* Tail Fin with Ethiopian Accent */}
                         <path d="M 6 15 L 2 4 L 13 14 Z" fill="#16A34A" stroke="#FACC15" strokeWidth="0.7" />
-                        {/* Fuselage */}
                         <path
                           d="M 4 18 C 12 12, 34 11, 50 18 C 36 24, 14 24, 4 18 Z"
-                          fill="url(#jetBodyGrad)"
+                          fill="url(#jetBodyGradBg)"
                           stroke="#FFFBEB"
                           strokeWidth="1"
                         />
-                        {/* Cockpit Canopy */}
                         <ellipse cx="34" cy="15.5" rx="7" ry="2.7" fill="#38BDF8" stroke="#E0F2FE" strokeWidth="0.8" />
-                        {/* Near Swept Delta Wing (3D perspective) */}
                         <path d="M 16 19 L 8 30 L 31 21 Z" fill="#DC2626" stroke="#FACC15" strokeWidth="0.8" />
                       </g>
                     )}
@@ -662,15 +596,15 @@ export function CrashGame({
               {/* Center Live Multiplier / Boarding HUD */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
                 {status === "betting" ? (
-                  <div className="text-center space-y-2 bg-slate-950/75 px-7 py-5 rounded-2xl border border-amber-400/40 backdrop-blur-md shadow-2xl">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-widest text-amber-300">
+                  <div className="text-center space-y-1.5 bg-slate-950/75 px-6 py-3.5 rounded-xl border border-amber-400/45 backdrop-blur-md shadow-2xl">
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-300">
                       <Clock className="w-3.5 h-3.5 animate-spin" />
-                      Boarding Next Flight
+                      Takeoff in
                     </div>
-                    <div className="text-4xl sm:text-5xl font-black font-mono-num text-white">
+                    <div className="text-3xl sm:text-4xl font-black font-mono-num text-white">
                       {countdownFloat.toFixed(1)}s
                     </div>
-                    <div className="w-44 h-1.5 bg-white/10 rounded-full overflow-hidden mx-auto">
+                    <div className="w-40 h-1.5 bg-white/15 rounded-full overflow-hidden mx-auto">
                       <div
                         className="h-full bg-gradient-to-r from-[#F5B82E] to-emerald-400 transition-all duration-75"
                         style={{
@@ -680,9 +614,9 @@ export function CrashGame({
                     </div>
                   </div>
                 ) : (
-                  <div className="text-center">
+                  <div className="text-center bg-slate-950/35 px-5 py-2 rounded-2xl backdrop-blur-[2px]">
                     <div
-                      className={`text-5xl sm:text-7xl font-black font-mono-num tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.95)] ${
+                      className={`text-5xl sm:text-6xl font-black font-mono-num tracking-tight drop-shadow-[0_6px_22px_rgba(0,0,0,0.95)] ${
                         status === "crashed"
                           ? "text-rose-500"
                           : liveMult >= 5
@@ -693,10 +627,10 @@ export function CrashGame({
                       {liveMult.toFixed(2)}x
                     </div>
                     <div
-                      className={`mt-1 inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-black uppercase tracking-widest ${
+                      className={`mt-0.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
                         status === "crashed"
-                          ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
-                          : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                          ? "bg-rose-500/30 text-rose-200 border border-rose-400/50"
+                          : "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
                       }`}
                     >
                       {status === "crashed" ? "FLEW AWAY • CRASHED!" : "ADDIS JET FLYING"}
@@ -705,32 +639,31 @@ export function CrashGame({
                 )}
               </div>
 
-              {/* Provably Fair Footer */}
-              <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-300/80 pt-2 border-t border-white/10">
+              {/* Compact Bottom Info Bar */}
+              <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-slate-950/70 backdrop-blur-sm border-t border-white/10 text-[10px] text-slate-300">
                 <span className="inline-flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Commit Hash: <code className="font-mono">{activeRoom.round.serverSeedHash.slice(0, 18)}…</code>
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                  Hash: <code className="font-mono">{activeRoom.round.serverSeedHash.slice(0, 14)}…</code>
                 </span>
-                <span>RTP Target: {((config?.targetRtpBps ?? 9600) / 100).toFixed(2)}%</span>
+                <span>RTP {((config?.targetRtpBps ?? 9600) / 100).toFixed(1)}% · Max {activeRoom.template.maxMultiplier}x</span>
               </div>
             </div>
-          </div>
 
-          {/* Bet Controls & Live Bets */}
-          <div className="lg:col-span-4 space-y-3">
-            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-4 space-y-4 shadow-sm">
-              <div>
-                <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+            {/* Compact Horizontal Bet Control Dock */}
+            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 shadow-sm grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+              {/* Stake Chips + 1/2 / 2x */}
+              <div className="md:col-span-5 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
                   <span>Stake ({mode.toUpperCase()})</span>
                   <span className="font-mono-num text-amber-600 dark:text-[#F5B82E]">{formatEtb(betAmount)}</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5 mb-2">
+                <div className="flex flex-wrap items-center gap-1">
                   {chipAmounts.map((amt) => (
                     <button
                       key={amt}
                       disabled={Boolean(myActiveBet)}
                       onClick={() => setBetAmount(amt)}
-                      className={`px-2.5 py-1 rounded text-xs font-bold font-mono-num border transition ${
+                      className={`px-2 py-1 rounded text-[11px] font-bold font-mono-num border transition ${
                         betAmount === amt
                           ? "bg-[#F5B82E] text-slate-950 border-amber-400"
                           : "bg-slate-100 dark:bg-[#07090F] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10"
@@ -742,24 +675,24 @@ export function CrashGame({
                   <button
                     disabled={Boolean(myActiveBet)}
                     onClick={() => setBetAmount(Math.max(activeRoom.template.minBet, Math.floor(betAmount / 2 / 100) * 100))}
-                    className="px-2 py-1 rounded text-xs font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
+                    className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
                   >
                     1/2
                   </button>
                   <button
                     disabled={Boolean(myActiveBet)}
                     onClick={() => setBetAmount(Math.min(activeRoom.template.maxBet, betAmount * 2))}
-                    className="px-2 py-1 rounded text-xs font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
+                    className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
                   >
                     2x
                   </button>
                 </div>
               </div>
 
-              {/* Auto Cashout */}
-              <div className="bg-slate-50 dark:bg-[#07090F] border border-slate-200 dark:border-white/10 rounded-lg p-3 space-y-2">
-                <label className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-                  <span>Auto Cashout Target</span>
+              {/* Auto-Cashout */}
+              <div className="md:col-span-3 space-y-1">
+                <label className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  <span>Auto Cashout</span>
                   <input
                     type="checkbox"
                     checked={useAuto}
@@ -767,96 +700,97 @@ export function CrashGame({
                     className="accent-[#F5B82E]"
                   />
                 </label>
-                {useAuto && (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="1.01"
-                      max="1000"
-                      value={autoCashout}
-                      onChange={(e) => setAutoCashout(e.target.value)}
-                      className="w-full bg-white dark:bg-[#0E131F] border border-slate-300 dark:border-white/10 rounded px-3 py-1.5 text-sm font-mono-num font-bold text-slate-900 dark:text-white"
-                    />
-                    {["1.50", "2.00", "5.00"].map((preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setAutoCashout(preset)}
-                        className="px-2 py-1.5 rounded bg-slate-200 dark:bg-white/10 text-[11px] font-mono-num font-bold text-slate-700 dark:text-slate-200"
-                      >
-                        {preset}x
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Main Action CTA */}
-              {myActiveBet && status === "flying" ? (
-                <button
-                  disabled={busy}
-                  onClick={handleCashout}
-                  className="w-full py-4 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 text-slate-950 font-black text-base shadow-[0_0_24px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-2 active:scale-[0.98]"
-                >
-                  <Coins className="w-5 h-5" />
-                  CASH OUT {formatEtb(Math.floor((myActiveBet.betAmount * Math.round(liveMult * 10000)) / 10000))}
-                </button>
-              ) : myActiveBet && status === "betting" ? (
-                <div className="w-full py-3.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-xs text-center">
-                  Bet Locked ({formatEtb(myActiveBet.betAmount)}) — Takeoff in {countdownFloat.toFixed(1)}s
-                </div>
-              ) : (
-                <button
-                  disabled={busy || status !== "betting"}
-                  onClick={handlePlaceBet}
-                  className="w-full py-4 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm shadow-lg transition flex items-center justify-center gap-2 active:scale-[0.98]"
-                >
-                  <Zap className="w-4 h-4" />
-                  {status === "betting" ? `PLACE BET (${formatEtb(betAmount)})` : "WAIT FOR TAKEOFF"}
-                </button>
-              )}
-            </div>
-
-            {/* Live Players Table */}
-            <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3.5 space-y-2 shadow-sm">
-              <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200">
-                <span className="inline-flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-[#F5B82E]" />
-                  Live Round Bets ({activeRoom.round.bets.length})
-                </span>
-                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-              </div>
-              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-xs">
-                {activeRoom.round.bets.length === 0 ? (
-                  <div className="py-4 text-center text-slate-400">No bets placed yet this round</div>
-                ) : (
-                  activeRoom.round.bets.map((b) => (
-                    <div
-                      key={b.id}
-                      className={`py-1.5 flex items-center justify-between ${
-                        b.isMine ? "bg-amber-500/10 px-1.5 rounded" : ""
-                      }`}
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="1.01"
+                    max="1000"
+                    disabled={!useAuto}
+                    value={autoCashout}
+                    onChange={(e) => setAutoCashout(e.target.value)}
+                    className="w-full bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded px-2 py-1 text-xs font-mono-num font-bold text-slate-900 dark:text-white disabled:opacity-40"
+                  />
+                  {["2.00", "5.00"].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      disabled={!useAuto}
+                      onClick={() => setAutoCashout(p)}
+                      className="px-1.5 py-1 rounded bg-slate-200 dark:bg-white/10 text-[10px] font-mono-num font-bold text-slate-700 dark:text-slate-200 disabled:opacity-40"
                     >
-                      <div>
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          {b.isMine ? "You" : b.playerLabel}
-                        </span>
-                        <span className="ml-1.5 text-[10px] uppercase text-slate-400">{b.mode}</span>
-                      </div>
-                      <div className="font-mono-num text-right">
-                        <span className="text-slate-700 dark:text-slate-300">{formatEtb(b.betAmount)}</span>
-                        {b.status === "cashed_out" && (
-                          <span className="ml-2 text-emerald-500 font-bold">
-                            @{b.cashoutMultiplier?.toFixed(2)}x (+{formatEtb(b.payoutAmount)})
-                          </span>
-                        )}
-                        {b.status === "lost" && <span className="ml-2 text-rose-500 font-bold">Lost</span>}
-                      </div>
-                    </div>
-                  ))
+                      {p}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action CTA */}
+              <div className="md:col-span-4">
+                {myActiveBet && status === "flying" ? (
+                  <button
+                    disabled={busy}
+                    onClick={handleCashout}
+                    className="w-full py-3 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 text-slate-950 font-black text-sm shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Coins className="w-4 h-4" />
+                    CASH OUT {formatEtb(Math.floor((myActiveBet.betAmount * Math.round(liveMult * 10000)) / 10000))}
+                  </button>
+                ) : myActiveBet && status === "betting" ? (
+                  <div className="w-full py-3 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-xs text-center">
+                    Locked ({formatEtb(myActiveBet.betAmount)}) · {countdownFloat.toFixed(1)}s
+                  </div>
+                ) : (
+                  <button
+                    disabled={busy || status !== "betting"}
+                    onClick={handlePlaceBet}
+                    className="w-full py-3 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm shadow-md transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                  >
+                    <Zap className="w-4 h-4" />
+                    {status === "betting" ? `BET ${formatEtb(betAmount)}` : "IN FLIGHT…"}
+                  </button>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Right 3 Cols: Compact Live Players Feed */}
+          <div className="lg:col-span-3 bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 space-y-2 shadow-sm flex flex-col">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-800 dark:text-slate-200 border-b border-slate-100 dark:border-white/10 pb-2">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-[#F5B82E]" />
+                Live Bets
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-white/10 font-mono-num text-[10px]">
+                {activeRoom.round.bets.length}
+              </span>
+            </div>
+            <div className="flex-1 max-h-[340px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
+              {activeRoom.round.bets.length === 0 ? (
+                <div className="py-8 text-center text-slate-400">Waiting for bets…</div>
+              ) : (
+                activeRoom.round.bets.map((b) => (
+                  <div
+                    key={b.id}
+                    className={`py-1.5 flex items-center justify-between gap-1 ${
+                      b.isMine ? "bg-amber-500/10 px-1.5 rounded" : ""
+                    }`}
+                  >
+                    <span className="font-semibold text-slate-900 dark:text-white truncate">
+                      {b.isMine ? "You" : b.playerLabel}
+                    </span>
+                    <div className="font-mono-num text-right shrink-0">
+                      <span className="text-slate-600 dark:text-slate-300">{(b.betAmount / 100).toFixed(0)}</span>
+                      {b.status === "cashed_out" && (
+                        <span className="ml-1.5 text-emerald-500 font-bold">
+                          @{b.cashoutMultiplier?.toFixed(2)}x
+                        </span>
+                      )}
+                      {b.status === "lost" && <span className="ml-1.5 text-rose-500 font-bold">✕</span>}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
