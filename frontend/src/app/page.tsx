@@ -441,7 +441,7 @@ export default function DanabetHome() {
                       }}
                       className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold"
                     >
-                      KYC &amp; Cool-Off Settings
+                      Account &amp; KYC Settings
                     </button>
                   </div>
                 )}
@@ -784,28 +784,6 @@ export default function DanabetHome() {
                     {t(locale, "kycSubmit")}
                   </button>
                 </div>
-
-                <div className="bg-white dark:bg-[#0E131F] border border-rose-300 dark:border-rose-500/25 rounded-md p-6 space-y-3 shadow-sm">
-                  <div className="text-sm font-bold text-rose-700 dark:text-rose-300">{t(locale, "selfExcludeTitle")}</div>
-                  <button
-                    onClick={async () => {
-                      try {
-                        await apiFetch("/me/self-exclude", {
-                          method: "POST",
-                          token,
-                          body: JSON.stringify({ days: 7, reason: "Player requested cool-off" }),
-                        });
-                        handleLogout();
-                        showToast("Self-excluded for 7 days");
-                      } catch (e) {
-                        showToast((e as Error).message, true);
-                      }
-                    }}
-                    className="w-full py-2.5 rounded bg-rose-100 hover:bg-rose-200 border border-rose-300 text-rose-800 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:border-rose-500/40 dark:text-rose-300 font-bold text-xs transition"
-                  >
-                    {t(locale, "selfExcludeBtn")}
-                  </button>
-                </div>
               </div>
             )}
           </div>
@@ -845,7 +823,7 @@ export default function DanabetHome() {
               {policyModal === "privacy" &&
                 "Your account credentials, phone verification, and KYC references are encrypted in transit and stored with strict access controls. Session tokens are never exposed to third-party trackers."}
               {policyModal === "responsible" &&
-                "Gambling should always remain entertainment. Play strictly within your budget. You can activate an instant 7-day cool-off self-exclusion anytime inside your Account settings."}
+                "Gambling should always remain entertainment. Play strictly within your budget and only if you are aged 18 or older."}
               {policyModal === "fairness" &&
                 "Every Bingo round publishes a cryptographic SHA-256 server seed hash in the lobby before drawing begins and reveals the seed upon settlement. Demo Slots operate at a verified 96.46% theoretical RTP."}
             </p>
@@ -1086,11 +1064,6 @@ export default function DanabetHome() {
                 <li>
                   <button onClick={() => setTab("account")} className="hover:text-[#F5B82E] transition">
                     KYC Verification
-                  </button>
-                </li>
-                <li>
-                  <button onClick={() => setTab("account")} className="hover:text-[#F5B82E] transition">
-                    Self-Exclusion &amp; Limits
                   </button>
                 </li>
               </ul>
