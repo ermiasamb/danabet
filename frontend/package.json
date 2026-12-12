@@ -9,6 +9,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
+    "lottie-web": "^5.13.0",
     "lucide-react": "^0.460.0",
     "next": "^15.1.6",
     "react": "^19.0.0",

@@ -5,6 +5,7 @@ import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, Shield
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
+import { lottieCache } from "@/lib/lottieCache";
 import { BingoHall } from "@/components/BingoHall";
 import { DemoSlot } from "@/components/DemoSlot";
 import { HiLoGame } from "@/components/HiLoGame";
@@ -158,6 +159,9 @@ export default function DanabetHome() {
     };
     window.addEventListener("pointerdown", unlockAudio, { once: true });
     window.addEventListener("keydown", unlockAudio, { once: true });
+
+    // Silently warm all game Lottie JSONs into L1/L2 cache during browser idle time
+    lottieCache.preloadAllIdle();
 
     return () => {
       unsubAudio();

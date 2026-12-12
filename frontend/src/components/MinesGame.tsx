@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Bomb,
   Gem,
   Coins,
   ShieldCheck,
@@ -15,6 +14,9 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
+import { lottieCache, LOTTIE_ASSETS } from "@/lib/lottieCache";
+import { CachedLottie } from "@/components/CachedLottie";
+import { WinCelebrationOverlay, WinCelebrationState } from "@/components/WinCelebrationOverlay";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
 interface MinesSessionState {
@@ -91,6 +93,9 @@ export function MinesGame({
   const [sfxOn, setSfxOn] = useState(true);
   const [lastRevealedTile, setLastRevealedTile] = useState<{ idx: number; mult: number; key: number } | null>(null);
   const [boardShake, setBoardShake] = useState(false);
+  const [celebration, setCelebration] = useState<WinCelebrationState | null>(null);
+
+  const clearCelebration = useCallback(() => setCelebration(null), []);
 
   const loadState = useCallback(async () => {
     try {
@@ -111,6 +116,13 @@ export function MinesGame({
 
   useEffect(() => {
     loadState();
+    void lottieCache.preload([
+      LOTTIE_ASSETS.MINES_CHEST_IDLE,
+      LOTTIE_ASSETS.MINES_DIAMOND_WIN,
+      LOTTIE_ASSETS.MINES_BOMB_LOSE,
+      LOTTIE_ASSETS.BIG_WIN_BANNER,
+      LOTTIE_ASSETS.ETHIOPIA_BIRR_COINS,
+    ]);
   }, [loadState]);
 
   const isActive = session?.status === "active";
@@ -187,6 +199,12 @@ export function MinesGame({
         if (token) loadState();
       } else if (res.outcome === "cleared") {
         gameAudio.playCashoutChing(res.multiplier);
+        setCelebration({
+          id: Date.now(),
+          multiplierText: `${res.multiplier.toFixed(2)}x`,
+          amountText: formatEtb(res.payoutAmount),
+          showBanner: true,
+        });
         setConfetti(true);
         setTimeout(() => setConfetti(false), 2800);
         if (res.mode === "demo") {
@@ -226,6 +244,12 @@ export function MinesGame({
       });
       setSession(res);
       gameAudio.playCashoutChing(res.multiplier);
+      setCelebration({
+        id: Date.now(),
+        multiplierText: `${res.multiplier.toFixed(2)}x`,
+        amountText: formatEtb(res.payoutAmount),
+        showBanner: true,
+      });
       setConfetti(true);
       setTimeout(() => setConfetti(false), 2600);
       if (res.mode === "demo") {
@@ -246,6 +270,7 @@ export function MinesGame({
   return (
     <div className="space-y-3">
       <ConfettiCannon active={confetti} />
+      <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
       {/* Compact Single-Row Header */}
       <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
@@ -527,13 +552,57 @@ export function MinesGame({
                     )}
 
                     {isMine && isSettled ? (
-                      <Bomb className={`w-6 h-6 sm:w-7 sm:h-7 ${hitMine ? "text-white animate-bounce" : "text-rose-400"}`} />
+                      hitMine ? (
+                        <CachedLottie
+                          key={`bomb-hit-${session?.id}-${idx}`}
+                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                          loop={false}
+                          autoplay
+                          holdLastFrame
+                          renderer="canvas"
+                          className="w-full h-full"
+                        />
+                      ) : (
+                        <CachedLottie
+                          key={`bomb-reveal-${session?.id}-${idx}`}
+                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                          loop={false}
+                          autoplay={false}
+                          initialFrameOffset={44}
+                          renderer="canvas"
+                          className="w-full h-full opacity-85"
+                        />
+                      )
                     ) : isRevealed ? (
-                      <Gem className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-300 drop-shadow-[0_0_10px_rgba(52,211,153,0.9)]" />
+                      <CachedLottie
+                        key={`gem-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                        loop={false}
+                        autoplay
+                        holdLastFrame
+                        renderer="canvas"
+                        className="w-full h-full drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]"
+                      />
                     ) : isSettled ? (
-                      <Gem className="w-5 h-5 text-emerald-300/60" />
+                      <CachedLottie
+                        key={`gem-missed-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                        loop={false}
+                        autoplay={false}
+                        initialFrameOffset={44}
+                        renderer="canvas"
+                        className="w-full h-full opacity-55"
+                      />
                     ) : (
-                      <div className="w-3 h-3 rounded-full bg-amber-300/40 border border-amber-300/30" />
+                      <CachedLottie
+                        key={`chest-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_CHEST_IDLE}
+                        loop
+                        autoplay
+                        initialFrameOffset="random"
+                        renderer="canvas"
+                        className="w-full h-full p-0.5"
+                      />
                     )}
                   </button>
                 );

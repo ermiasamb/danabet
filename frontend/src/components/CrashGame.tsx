@@ -16,6 +16,9 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
+import { lottieCache, LOTTIE_ASSETS } from "@/lib/lottieCache";
+import { CachedLottie } from "@/components/CachedLottie";
+import { WinCelebrationOverlay, WinCelebrationState } from "@/components/WinCelebrationOverlay";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
 interface CrashBetItem {
@@ -109,12 +112,29 @@ export function CrashGame({
   const [guestBetId, setGuestBetId] = useState<string | null>(null);
   const [guestBetRoundId, setGuestBetRoundId] = useState<string | null>(null);
   const [floatingCashout, setFloatingCashout] = useState<{ text: string; key: number } | null>(null);
+  const [celebration, setCelebration] = useState<WinCelebrationState | null>(null);
 
   const demoBalanceRef = useRef(demoBalance);
   demoBalanceRef.current = demoBalance;
   const serverOffsetRef = useRef<number>(0);
   const guestBetIdRef = useRef<string | null>(null);
   guestBetIdRef.current = guestBetId;
+  const myBetIdsRef = useRef<Set<string>>(new Set());
+  const celebratedBetIdsRef = useRef<Set<string>>(new Set());
+
+  const triggerCelebration = useCallback(
+    (betId: string, cashoutMultiplier: number, payoutAmount: number) => {
+      if (celebratedBetIdsRef.current.has(betId)) return;
+      celebratedBetIdsRef.current.add(betId);
+      setCelebration({
+        id: Date.now(),
+        multiplierText: `${cashoutMultiplier.toFixed(2)}x`,
+        amountText: formatEtb(payoutAmount),
+        showBanner: cashoutMultiplier >= 3.0,
+      });
+    },
+    [],
+  );
 
   const loadRooms = useCallback(async () => {
     try {
@@ -132,6 +152,12 @@ export function CrashGame({
 
   useEffect(() => {
     loadRooms();
+    void lottieCache.preload([
+      LOTTIE_ASSETS.ADDIS_JET_3D,
+      LOTTIE_ASSETS.ADDIS_JET_CRASH,
+      LOTTIE_ASSETS.BIG_WIN_BANNER,
+      LOTTIE_ASSETS.ETHIOPIA_BIRR_COINS,
+    ]);
   }, [loadRooms]);
 
   useEffect(() => {
@@ -196,14 +222,18 @@ export function CrashGame({
           text: `Cashed @ ${payload.cashoutMultiplier.toFixed(2)}x (+${formatEtb(payload.payoutAmount)})`,
           key: Date.now(),
         });
-        if (payload.betId === guestBetIdRef.current) {
+        const isMyBet = payload.betId === guestBetIdRef.current || myBetIdsRef.current.has(payload.betId);
+        if (isMyBet) {
           gameAudio.playCashoutChing(payload.cashoutMultiplier);
+          triggerCelebration(payload.betId, payload.cashoutMultiplier, payload.payoutAmount);
           if (payload.balanceAfter !== undefined) {
             onDemoBalanceUpdate(payload.balanceAfter);
           } else if (!token && payload.mode === "demo") {
             onDemoBalanceUpdate(demoBalanceRef.current + payload.payoutAmount);
           }
-          setGuestBetId(null);
+          if (payload.betId === guestBetIdRef.current) {
+            setGuestBetId(null);
+          }
         }
         if (payload.mode === "real" && token) onWalletRefresh();
         loadRooms();
@@ -216,7 +246,7 @@ export function CrashGame({
     return () => {
       socket.disconnect();
     };
-  }, [loadRooms, token, onDemoBalanceUpdate, onWalletRefresh]);
+  }, [loadRooms, token, onDemoBalanceUpdate, onWalletRefresh, triggerCelebration]);
 
   const activeRoom = useMemo(
     () => rooms.find((r) => r.template.id === selectedTplId) ?? rooms[0] ?? null,
@@ -318,6 +348,7 @@ export function CrashGame({
       } else {
         await onWalletRefresh();
       }
+      myBetIdsRef.current.add(res.betId);
       setGuestBetId(res.betId);
       setGuestBetRoundId(res.roundId);
       await loadRooms();
@@ -345,6 +376,7 @@ export function CrashGame({
         body: JSON.stringify({ betId }),
       });
       gameAudio.playCashoutChing(res.cashoutMultiplier);
+      triggerCelebration(betId, res.cashoutMultiplier, res.payoutAmount);
       setConfetti(true);
       setTimeout(() => setConfetti(false), 2600);
       if (res.mode === "demo") {
@@ -370,9 +402,12 @@ export function CrashGame({
     return [min, min * 2, min * 5, min * 10].filter((v) => v <= max);
   }, [activeRoom]);
 
+  const clearCelebration = useCallback(() => setCelebration(null), []);
+
   return (
     <div className="space-y-3">
       <ConfettiCannon active={confetti} />
+      <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
       {/* Compact Single-Row Room + Mode + Audio Strip */}
       <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
@@ -530,68 +565,69 @@ export function CrashGame({
                 )}
               </div>
 
-              {/* 60 FPS Curve & 3D Jet Overlay */}
-              <svg viewBox="0 0 400 215" className="relative z-10 w-full h-48 sm:h-56" preserveAspectRatio="none">
-                <defs>
-                  <linearGradient id="crashAreaGradBg" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
-                    <stop offset="100%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
-                  </linearGradient>
-                  <linearGradient id="jetBodyGradBg" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="#FFFBEB" />
-                    <stop offset="45%" stopColor="#F5B82E" />
-                    <stop offset="100%" stopColor="#B45309" />
-                  </linearGradient>
-                  <radialGradient id="explosionGradBg" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor="#FEF08A" stopOpacity="0.95" />
-                    <stop offset="45%" stopColor="#EF4444" stopOpacity="0.7" />
-                    <stop offset="100%" stopColor="#EF4444" stopOpacity="0" />
-                  </radialGradient>
-                </defs>
+              {/* 60 FPS Curve & 3D Lottie Jet Overlay */}
+              <div className="relative z-10 w-full h-48 sm:h-56">
+                <svg viewBox="0 0 400 215" className="w-full h-full" preserveAspectRatio="none">
+                  <defs>
+                    <linearGradient id="crashAreaGradBg" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
+                      <stop offset="100%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
 
-                {status !== "betting" && (
-                  <>
-                    <path
-                      d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY} L ${jetX} 186 Z`}
-                      fill="url(#crashAreaGradBg)"
-                    />
-                    <path
-                      d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY}`}
-                      fill="none"
-                      stroke={status === "crashed" ? "#EF4444" : "#FACC15"}
-                      strokeWidth="4"
-                      strokeLinecap="round"
-                    />
+                  {status !== "betting" && (
+                    <>
+                      <path
+                        d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY} L ${jetX} 186 Z`}
+                        fill="url(#crashAreaGradBg)"
+                      />
+                      <path
+                        d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY}`}
+                        fill="none"
+                        stroke={status === "crashed" ? "#EF4444" : "#FACC15"}
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                      />
+                    </>
+                  )}
+                </svg>
 
-                    {status === "crashed" ? (
-                      <g transform={`translate(${jetX - 24}, ${jetY - 24})`}>
-                        <circle cx="24" cy="24" r="24" fill="url(#explosionGradBg)" />
-                        <path
-                          d="M24 3 L28 16 L41 12 L32 23 L44 31 L29 31 L31 44 L22 33 L10 40 L16 27 L4 22 L17 17 Z"
-                          fill="#FACC15"
-                          stroke="#DC2626"
-                          strokeWidth="1.5"
-                        />
-                      </g>
-                    ) : (
-                      <g transform={`translate(${jetX - 26}, ${jetY - 18}) rotate(${bankAngle}, 26, 18)`}>
-                        <path d="M 4 17 L -18 13 L -12 17 L -20 20 L 4 21 Z" fill="#38BDF8" className="animate-afterburner" />
-                        <path d="M 5 18 L -11 16 L -8 19 L 5 20 Z" fill="#FEF08A" className="animate-afterburner" />
-                        <path d="M 18 14 L 10 3 L 28 12 Z" fill="#92400E" />
-                        <path d="M 6 15 L 2 4 L 13 14 Z" fill="#16A34A" stroke="#FACC15" strokeWidth="0.7" />
-                        <path
-                          d="M 4 18 C 12 12, 34 11, 50 18 C 36 24, 14 24, 4 18 Z"
-                          fill="url(#jetBodyGradBg)"
-                          stroke="#FFFBEB"
-                          strokeWidth="1"
-                        />
-                        <ellipse cx="34" cy="15.5" rx="7" ry="2.7" fill="#38BDF8" stroke="#E0F2FE" strokeWidth="0.8" />
-                        <path d="M 16 19 L 8 30 L 31 21 Z" fill="#DC2626" stroke="#FACC15" strokeWidth="0.8" />
-                      </g>
-                    )}
-                  </>
-                )}
-              </svg>
+                {/* Addis Jet 3D Lottie / Crash Explosion Lottie bound to live curve coordinates */}
+                <div
+                  className="absolute pointer-events-none will-change-transform"
+                  style={{
+                    left: `${(jetX / 400) * 100}%`,
+                    top: `${(jetY / 215) * 100}%`,
+                    transform:
+                      status === "crashed"
+                        ? "translate(-50%, -50%)"
+                        : `translate(-50%, -50%) rotate(${bankAngle}deg)`,
+                  }}
+                >
+                  {status === "crashed" ? (
+                    <div className="w-28 h-28 sm:w-36 sm:h-36">
+                      <CachedLottie
+                        key={`${activeRoom.round.id}-crash`}
+                        src={LOTTIE_ASSETS.ADDIS_JET_CRASH}
+                        loop={false}
+                        autoplay
+                        renderer="canvas"
+                        className="w-full h-full"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-24 h-24 sm:w-32 sm:h-32">
+                      <CachedLottie
+                        src={LOTTIE_ASSETS.ADDIS_JET_3D}
+                        loop
+                        autoplay
+                        renderer="canvas"
+                        className="w-full h-full drop-shadow-[0_6px_18px_rgba(245,184,46,0.45)]"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
 
               {/* Center Live Multiplier / Boarding HUD */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
