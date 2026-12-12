@@ -15,6 +15,13 @@ class GameAudioEngine {
   private intensity: MusicIntensity = "calm";
   private listeners = new Set<() => void>();
 
+  // Continuous jet / rocket boost engine nodes
+  private jetActive = false;
+  private jetNoiseSrc: AudioBufferSourceNode | null = null;
+  private jetOsc: OscillatorNode | null = null;
+  private jetFilter: BiquadFilterNode | null = null;
+  private jetGain: GainNode | null = null;
+
   private notify() {
     this.listeners.forEach((fn) => fn());
   }
@@ -72,6 +79,9 @@ class GameAudioEngine {
 
   setSfxEnabled(v: boolean) {
     this.sfxEnabled = v;
+    if (!v) {
+      this.stopJetEngine();
+    }
     this.notify();
   }
 
@@ -100,6 +110,9 @@ class GameAudioEngine {
 
   setScene(scene: GameScene) {
     this.scene = scene;
+    if (scene !== "crash") {
+      this.stopJetEngine();
+    }
   }
 
   setIntensity(level: MusicIntensity) {
@@ -264,17 +277,24 @@ class GameAudioEngine {
     this.musicEnabled = true;
     this.isPlayingMusic = true;
 
-    // Dramatic C minor -> Ab major -> F minor -> G7sus4 cinematic progression
+    // Distinct dramatic progressions per game family
     const progressions: Record<string, Array<{ bass: number; pad: number[]; arp: number[] }>> = {
+      crash: [
+        // Addis Jet Aviation Anthem: Heroic F#m -> Dmaj7 -> A -> E soaring sky-chase
+        { bass: 46.25, pad: [185.0, 220.0, 277.18, 329.63], arp: [369.99, 440.0, 554.37, 739.99, 554.37, 440.0, 659.25, 554.37] },
+        { bass: 36.71, pad: [146.83, 185.0, 220.0, 277.18], arp: [293.66, 369.99, 440.0, 587.33, 440.0, 369.99, 554.37, 440.0] },
+        { bass: 55.0, pad: [164.81, 220.0, 277.18, 329.63], arp: [329.63, 440.0, 554.37, 659.25, 554.37, 440.0, 554.37, 440.0] },
+        { bass: 41.2, pad: [164.81, 207.65, 246.94, 329.63], arp: [329.63, 415.3, 493.88, 659.25, 830.61, 659.25, 493.88, 415.3] },
+      ],
       adrenaline: [
-        // Crash / Mines / Climax: Dark heroic C minor epic
+        // Mines / Keno: Dark heroic C minor epic
         { bass: 65.41, pad: [130.81, 155.56, 196.0, 233.08], arp: [261.63, 311.13, 392.0, 523.25, 392.0, 311.13, 466.16, 392.0] },
         { bass: 51.91, pad: [103.83, 130.81, 155.56, 196.0], arp: [207.65, 261.63, 311.13, 415.3, 311.13, 261.63, 392.0, 311.13] },
         { bass: 43.65, pad: [87.31, 130.81, 174.61, 207.65], arp: [174.61, 207.65, 261.63, 349.23, 261.63, 207.65, 311.13, 261.63] },
         { bass: 49.0, pad: [98.0, 146.83, 196.0, 246.94], arp: [196.0, 246.94, 293.66, 392.0, 493.88, 392.0, 293.66, 246.94] },
       ],
       royal: [
-        // Bingo / Keno / Lucky50 / Slots / HiLo: Warm Dramatic D minor luxury casino
+        // Bingo / Lucky50 / Slots / HiLo: Warm Dramatic D minor luxury casino
         { bass: 73.42, pad: [146.83, 174.61, 220.0, 261.63], arp: [293.66, 349.23, 440.0, 587.33, 440.0, 349.23, 523.25, 440.0] },
         { bass: 58.27, pad: [116.54, 146.83, 174.61, 220.0], arp: [233.08, 293.66, 349.23, 466.16, 349.23, 293.66, 440.0, 349.23] },
         { bass: 49.0, pad: [98.0, 146.83, 196.0, 233.08], arp: [196.0, 233.08, 293.66, 392.0, 293.66, 233.08, 349.23, 293.66] },
@@ -286,8 +306,12 @@ class GameAudioEngine {
       if (!this.musicEnabled || !this.isPlayingMusic) return;
       if (this.ctx && this.ctx.state === "suspended") return;
 
-      const isAdrenalineScene = this.scene === "crash" || this.scene === "mines" || this.scene === "keno";
-      const prog = isAdrenalineScene ? progressions.adrenaline : progressions.royal;
+      const prog =
+        this.scene === "crash"
+          ? progressions.crash
+          : this.scene === "mines" || this.scene === "keno"
+            ? progressions.adrenaline
+            : progressions.royal;
       const bar = Math.floor(this.musicStep / 8) % prog.length;
       const stepInBar = this.musicStep % 8;
       const chord = prog[bar];
@@ -362,16 +386,131 @@ class GameAudioEngine {
   }
 
   // ---------- Crash SFX ----------
+  startJetEngine(multiplier = 1.0) {
+    if (!this.sfxEnabled || this.jetActive) return;
+    const ctx = this.ensureContext();
+    const dest = this.getDestination("sfx");
+    if (!ctx || !dest) return;
+    try {
+      // Synthesize smooth pink-like thruster roar buffer (2 seconds looping)
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + white * 0.099046;
+        b1 = 0.963 * b1 + white * 0.2965164;
+        b2 = 0.57 * b2 + white * 1.0526913;
+        data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.1848) * 0.22));
+      }
+
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = buf;
+      noiseSrc.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.Q.value = 2.6;
+      filter.frequency.setValueAtTime(280, ctx.currentTime);
+
+      // Subtle turbine / rocket core hum
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(64, ctx.currentTime);
+
+      const oscGain = ctx.createGain();
+      oscGain.gain.value = 0.22;
+
+      const masterJetGain = ctx.createGain();
+      masterJetGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      masterJetGain.gain.linearRampToValueAtTime(0.13, ctx.currentTime + 0.28);
+
+      noiseSrc.connect(filter);
+      osc.connect(oscGain);
+      oscGain.connect(filter);
+      filter.connect(masterJetGain);
+      masterJetGain.connect(dest);
+
+      noiseSrc.start();
+      osc.start();
+
+      this.jetNoiseSrc = noiseSrc;
+      this.jetOsc = osc;
+      this.jetFilter = filter;
+      this.jetGain = masterJetGain;
+      this.jetActive = true;
+
+      this.updateJetEngine(multiplier);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  updateJetEngine(multiplier: number) {
+    if (!this.jetActive || !this.ctx || !this.jetFilter || !this.jetOsc || !this.jetGain) return;
+    if (!this.sfxEnabled) {
+      this.stopJetEngine();
+      return;
+    }
+    try {
+      const progress = Math.min(1, Math.log(Math.max(1, multiplier)) / Math.log(12));
+      const now = this.ctx.currentTime;
+      const targetCutoff = 280 + progress * 920;
+      const targetPitch = 64 + progress * 86;
+      const targetGain = 0.12 + progress * 0.08;
+      this.jetFilter.frequency.setTargetAtTime(targetCutoff, now, 0.08);
+      this.jetOsc.frequency.setTargetAtTime(targetPitch, now, 0.08);
+      this.jetGain.gain.setTargetAtTime(targetGain, now, 0.08);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  stopJetEngine() {
+    if (!this.jetActive) return;
+    this.jetActive = false;
+    const ctx = this.ctx;
+    const noise = this.jetNoiseSrc;
+    const osc = this.jetOsc;
+    const gain = this.jetGain;
+    this.jetNoiseSrc = null;
+    this.jetOsc = null;
+    this.jetFilter = null;
+    this.jetGain = null;
+    try {
+      if (ctx && gain) {
+        const now = ctx.currentTime;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setTargetAtTime(0.0001, now, 0.04);
+      }
+      setTimeout(() => {
+        try {
+          noise?.stop();
+          noise?.disconnect();
+          osc?.stop();
+          osc?.disconnect();
+          gain?.disconnect();
+        } catch {
+          /* ignore */
+        }
+      }, 180);
+    } catch {
+      /* ignore */
+    }
+  }
+
   playJetTakeoff() {
-    this.tone(130, 560, 0.55, "sawtooth", 0.14);
-    this.tone(260, 780, 0.48, "triangle", 0.12, 0.04);
-    this.noiseBurst(0.45, 1800, 0.12);
+    this.tone(110, 620, 0.65, "sawtooth", 0.16);
+    this.tone(220, 880, 0.55, "triangle", 0.14, 0.04);
+    this.noiseBurst(0.55, 2200, 0.16);
   }
 
   playCrashBoom() {
-    this.tone(150, 38, 0.52, "sawtooth", 0.24);
-    this.tone(95, 32, 0.6, "square", 0.14);
-    this.noiseBurst(0.55, 1200, 0.28);
+    this.stopJetEngine();
+    this.tone(150, 38, 0.65, "sawtooth", 0.26);
+    this.tone(95, 32, 0.72, "square", 0.15);
+    this.noiseBurst(0.7, 1400, 0.3);
   }
 
   playCashoutChing(mult = 2) {

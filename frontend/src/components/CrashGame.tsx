@@ -71,9 +71,18 @@ interface CrashConfig {
 }
 
 const CLOUDS = [
-  { id: 1, top: "14%", scale: 0.95, opacity: 0.16, cls: "animate-cloud-slow", delay: "-4s" },
-  { id: 2, top: "36%", scale: 0.72, opacity: 0.12, cls: "animate-cloud-med", delay: "-9s" },
-  { id: 3, top: "62%", scale: 1.05, opacity: 0.14, cls: "animate-cloud-fast", delay: "-2s" },
+  { id: 1, top: "12%", scale: 1.0, opacity: 0.22, speedFactor: 0.55, offset: 15 },
+  { id: 2, top: "32%", scale: 0.78, opacity: 0.17, speedFactor: 0.85, offset: 65 },
+  { id: 3, top: "56%", scale: 1.12, opacity: 0.2, speedFactor: 1.15, offset: 105 },
+  { id: 4, top: "24%", scale: 0.65, opacity: 0.14, speedFactor: 1.35, offset: 40 },
+];
+
+const WIND_STREAKS = [
+  { id: 1, top: "18%", width: 90, speedFactor: 2.2, offset: 10 },
+  { id: 2, top: "38%", width: 130, speedFactor: 2.8, offset: 45 },
+  { id: 3, top: "52%", width: 75, speedFactor: 2.4, offset: 82 },
+  { id: 4, top: "68%", width: 115, speedFactor: 3.1, offset: 25 },
+  { id: 5, top: "80%", width: 95, speedFactor: 2.6, offset: 68 },
 ];
 
 export function CrashGame({
@@ -113,6 +122,14 @@ export function CrashGame({
   const [guestBetRoundId, setGuestBetRoundId] = useState<string | null>(null);
   const [floatingCashout, setFloatingCashout] = useState<{ text: string; key: number } | null>(null);
   const [celebration, setCelebration] = useState<WinCelebrationState | null>(null);
+  const [crashDisplay, setCrashDisplay] = useState<{
+    roundId: string;
+    templateId: string;
+    crashPoint: number;
+    curveProgress: number;
+    jetX: number;
+    jetY: number;
+  } | null>(null);
 
   const demoBalanceRef = useRef(demoBalance);
   demoBalanceRef.current = demoBalance;
@@ -121,6 +138,16 @@ export function CrashGame({
   guestBetIdRef.current = guestBetId;
   const myBetIdsRef = useRef<Set<string>>(new Set());
   const celebratedBetIdsRef = useRef<Set<string>>(new Set());
+  const crashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedTplIdRef = useRef<string | null>(null);
+  selectedTplIdRef.current = selectedTplId;
+  const cloudElRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const streakElRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const scrollPhaseRef = useRef<number>(0);
+  const lastRafTsRef = useRef<number>(0);
+  const liveMultRef = useRef<number>(1.0);
+  const crashDisplayRef = useRef<typeof crashDisplay>(null);
+  crashDisplayRef.current = crashDisplay;
 
   const triggerCelebration = useCallback(
     (betId: string, cashoutMultiplier: number, payoutAmount: number) => {
@@ -187,7 +214,15 @@ export function CrashGame({
     });
 
     socket.on("crash:started", (payload: { templateId: string; roundId: string; startedAt: string }) => {
-      gameAudio.playJetTakeoff();
+      if (payload.templateId === selectedTplIdRef.current) {
+        if (crashTimerRef.current) {
+          clearTimeout(crashTimerRef.current);
+          crashTimerRef.current = null;
+        }
+        setCrashDisplay(null);
+        gameAudio.playJetTakeoff();
+        gameAudio.startJetEngine(1.0);
+      }
       setRooms((prev) =>
         prev.map((r) =>
           r.template.id === payload.templateId && r.round.id === payload.roundId
@@ -198,7 +233,25 @@ export function CrashGame({
     });
 
     socket.on("crash:crashed", (payload: { templateId: string; roundId: string; crashPoint: number }) => {
-      gameAudio.playCrashBoom();
+      if (payload.templateId === selectedTplIdRef.current) {
+        gameAudio.playCrashBoom();
+        const prog = Math.min(1, Math.log(Math.max(1, payload.crashPoint)) / Math.log(10));
+        const cx = 34 + prog * 318;
+        const cy = 186 - Math.pow(prog, 1.25) * 145;
+        setCrashDisplay({
+          roundId: payload.roundId,
+          templateId: payload.templateId,
+          crashPoint: payload.crashPoint,
+          curveProgress: prog,
+          jetX: cx,
+          jetY: cy,
+        });
+        if (crashTimerRef.current) clearTimeout(crashTimerRef.current);
+        crashTimerRef.current = setTimeout(() => {
+          setCrashDisplay(null);
+          crashTimerRef.current = null;
+        }, 2000);
+      }
       setRooms((prev) =>
         prev.map((r) =>
           r.template.id === payload.templateId && r.round.id === payload.roundId
@@ -245,6 +298,8 @@ export function CrashGame({
 
     return () => {
       socket.disconnect();
+      if (crashTimerRef.current) clearTimeout(crashTimerRef.current);
+      gameAudio.stopJetEngine();
     };
   }, [loadRooms, token, onDemoBalanceUpdate, onWalletRefresh, triggerCelebration]);
 
@@ -255,17 +310,29 @@ export function CrashGame({
 
   useEffect(() => {
     let rafId = 0;
-    const step = () => {
+    lastRafTsRef.current = performance.now();
+    const step = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0, (ts - lastRafTsRef.current) / 1000));
+      lastRafTsRef.current = ts;
+
+      let currentMult = 1.0;
+      let isFlying = false;
+      let isCrashedState = Boolean(crashDisplayRef.current);
+
       if (activeRoom) {
         const nowAdjusted = Date.now() + serverOffsetRef.current;
         if (activeRoom.round.status === "flying" && activeRoom.round.startedAt) {
+          isFlying = true;
           const elapsedSec = Math.max(0, (nowAdjusted - new Date(activeRoom.round.startedAt).getTime()) / 1000);
           const smooth = Math.min(
             activeRoom.template.maxMultiplier,
             Math.max(activeRoom.round.currentMultiplier, Math.exp(0.115 * elapsedSec)),
           );
+          currentMult = smooth;
           setLiveMult(smooth);
         } else if (activeRoom.round.status === "crashed") {
+          isCrashedState = true;
+          currentMult = activeRoom.round.currentMultiplier;
           setLiveMult(activeRoom.round.currentMultiplier);
         } else {
           setLiveMult(1.0);
@@ -273,6 +340,34 @@ export function CrashGame({
           setCountdownFloat(rem);
         }
       }
+
+      liveMultRef.current = currentMult;
+
+      // Smooth 60fps cloud & wind-streak acceleration (accelerates even faster at 10x+)
+      const speedFactor = isCrashedState
+        ? 0
+        : isFlying
+          ? currentMult >= 10
+            ? 5.2 + Math.min(3.5, (currentMult - 10) * 0.18)
+            : 1.0 + Math.log(Math.max(1, currentMult)) * 1.82
+          : 0.25;
+
+      scrollPhaseRef.current += dt * speedFactor * 26;
+
+      CLOUDS.forEach((c, idx) => {
+        const el = cloudElRefs.current[idx];
+        if (!el) return;
+        const pct = 112 - ((scrollPhaseRef.current * c.speedFactor + c.offset) % 140);
+        el.style.transform = `translate3d(${pct}%, 0, 0)`;
+      });
+
+      WIND_STREAKS.forEach((s, idx) => {
+        const el = streakElRefs.current[idx];
+        if (!el) return;
+        const pct = 110 - ((scrollPhaseRef.current * s.speedFactor + s.offset) % 135);
+        el.style.transform = `translate3d(${pct}%, 0, 0)`;
+      });
+
       rafId = requestAnimationFrame(step);
     };
     rafId = requestAnimationFrame(step);
@@ -299,19 +394,32 @@ export function CrashGame({
   }, [activeRoom, guestBetId]);
 
   const status = activeRoom?.round.status ?? "betting";
-  const curveProgress = status === "betting" ? 0 : Math.min(1, Math.log(Math.max(1, liveMult)) / Math.log(14));
+  const showingCrash = Boolean(crashDisplay && crashDisplay.templateId === activeRoom?.template.id);
+  const visualStatus: "betting" | "flying" | "crashed" = showingCrash ? "crashed" : status;
+
+  // Climb from 1x to 10x (0..1), then hold 40deg climb angle for 10x+
+  const p10 = visualStatus === "betting" ? 0 : Math.min(1, Math.log(Math.max(1, liveMult)) / Math.log(10));
+  const curveProgress = showingCrash && crashDisplay ? crashDisplay.curveProgress : p10;
 
   useEffect(() => {
-    if (status === "flying") {
+    if (status === "flying" && !showingCrash) {
       gameAudio.setIntensity(liveMult >= 2.0 ? "climax" : "tension");
+      if (sfxOn) {
+        gameAudio.startJetEngine(liveMult);
+        gameAudio.updateJetEngine(liveMult);
+      } else {
+        gameAudio.stopJetEngine();
+      }
     } else {
       gameAudio.setIntensity("calm");
+      gameAudio.stopJetEngine();
     }
-  }, [status, liveMult]);
+  }, [status, showingCrash, liveMult, sfxOn]);
 
-  const jetX = 34 + curveProgress * 318;
-  const jetY = 186 - Math.pow(curveProgress, 1.25) * 145;
-  const bankAngle = status === "crashed" ? 28 : status === "flying" ? -12 - curveProgress * 10 : 0;
+  const jetX = showingCrash && crashDisplay ? crashDisplay.jetX : 34 + curveProgress * 318;
+  const jetY = showingCrash && crashDisplay ? crashDisplay.jetY : 186 - Math.pow(curveProgress, 1.25) * 145;
+  // jet_body.png artwork nose is ~34deg upward: +19deg CSS => 15deg start pitch; -6deg CSS => 40deg at 10x+
+  const bankAngle = visualStatus === "crashed" ? 0 : 19 - p10 * 25;
 
   const handlePlaceBet = async () => {
     if (!activeRoom) return;
@@ -493,38 +601,39 @@ export function CrashGame({
             {/* Stage with Custom /images/crash-bg.jpg */}
             <div
               className={`relative rounded-xl border-2 ${
-                status === "crashed" ? "border-rose-500/70 animate-mine-shake" : "border-amber-500/40"
+                visualStatus === "crashed" ? "border-rose-500/70 animate-mine-shake" : "border-amber-500/40"
               } overflow-hidden min-h-[270px] sm:min-h-[320px] flex flex-col justify-between shadow-2xl bg-[#070B14]`}
             >
               {/* Custom Runway & Jet Background Image */}
               <div
                 className={`absolute inset-0 bg-cover bg-center transition-transform duration-1000 ${
-                  status === "flying" ? "scale-105" : "scale-100"
+                  visualStatus === "flying" ? "scale-105" : "scale-100"
                 }`}
                 style={{ backgroundImage: "url('/images/crash-bg.jpg')" }}
               />
               {/* Readability & Altitude Vignette Overlay */}
               <div
                 className={`absolute inset-0 transition-colors duration-700 ${
-                  status === "crashed"
+                  visualStatus === "crashed"
                     ? "bg-gradient-to-t from-rose-950/85 via-slate-950/55 to-rose-950/60"
-                    : status === "flying"
+                    : visualStatus === "flying"
                       ? "bg-gradient-to-t from-slate-950/80 via-slate-950/40 to-slate-950/55"
                       : "bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-slate-950/55"
                 }`}
               />
 
-              {/* Parallax Cloud Wisps */}
+              {/* RAF-Driven Accelerating Parallax Clouds & Supersonic Speed Streaks */}
               <div className="absolute inset-0 pointer-events-none overflow-hidden">
-                {CLOUDS.map((c) => (
+                {CLOUDS.map((c, idx) => (
                   <div
                     key={c.id}
-                    className={`absolute left-0 ${c.cls}`}
+                    ref={(el) => {
+                      cloudElRefs.current[idx] = el;
+                    }}
+                    className="absolute inset-x-0 will-change-transform"
                     style={{
                       top: c.top,
-                      opacity: status === "flying" ? c.opacity * 1.45 : c.opacity * 0.7,
-                      animationDelay: c.delay,
-                      animationPlayState: status === "crashed" ? "paused" : "running",
+                      opacity: visualStatus === "flying" ? c.opacity * (liveMult >= 10 ? 1.8 : 1.35) : c.opacity * 0.75,
                     }}
                   >
                     <svg width={120 * c.scale} height={48 * c.scale} viewBox="0 0 130 54" fill="none" aria-hidden="true">
@@ -535,6 +644,26 @@ export function CrashGame({
                     </svg>
                   </div>
                 ))}
+
+                {visualStatus === "flying" &&
+                  WIND_STREAKS.map((s, idx) => (
+                    <div
+                      key={s.id}
+                      ref={(el) => {
+                        streakElRefs.current[idx] = el;
+                      }}
+                      className="absolute inset-x-0 will-change-transform"
+                      style={{
+                        top: s.top,
+                        opacity: liveMult >= 10 ? 0.55 : Math.min(0.35, Math.max(0.08, (liveMult - 1) * 0.04)),
+                      }}
+                    >
+                      <div
+                        className="h-[2px] rounded-full bg-gradient-to-r from-amber-200/80 via-sky-200/60 to-transparent"
+                        style={{ width: `${s.width * (liveMult >= 10 ? 1.55 : 1)}px` }}
+                      />
+                    </div>
+                  ))}
               </div>
 
               {/* Top Overlay Bar: Compact Recent History Pills */}
@@ -570,12 +699,12 @@ export function CrashGame({
                 <svg viewBox="0 0 400 215" className="w-full h-full" preserveAspectRatio="none">
                   <defs>
                     <linearGradient id="crashAreaGradBg" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
-                      <stop offset="100%" stopColor={status === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
+                      <stop offset="0%" stopColor={visualStatus === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0.45" />
+                      <stop offset="100%" stopColor={visualStatus === "crashed" ? "#EF4444" : "#F5B82E"} stopOpacity="0" />
                     </linearGradient>
                   </defs>
 
-                  {status !== "betting" && (
+                  {visualStatus !== "betting" && (
                     <>
                       <path
                         d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY} L ${jetX} 186 Z`}
@@ -584,7 +713,7 @@ export function CrashGame({
                       <path
                         d={`M 34 186 Q ${34 + curveProgress * 200} 186 ${jetX} ${jetY}`}
                         fill="none"
-                        stroke={status === "crashed" ? "#EF4444" : "#FACC15"}
+                        stroke={visualStatus === "crashed" ? "#EF4444" : "#FACC15"}
                         strokeWidth="4"
                         strokeLinecap="round"
                       />
@@ -592,26 +721,28 @@ export function CrashGame({
                   )}
                 </svg>
 
-                {/* Addis Jet 3D Lottie / Crash Explosion Lottie bound to live curve coordinates */}
+                {/* Addis Jet 3D Lottie / 2s Crash Explosion Lottie bound to live curve coordinates */}
                 <div
                   className="absolute pointer-events-none will-change-transform"
                   style={{
                     left: `${(jetX / 400) * 100}%`,
                     top: `${(jetY / 215) * 100}%`,
                     transform:
-                      status === "crashed"
+                      visualStatus === "crashed"
                         ? "translate(-50%, -50%)"
                         : `translate(-50%, -50%) rotate(${bankAngle}deg)`,
                   }}
                 >
-                  {status === "crashed" ? (
-                    <div className="w-28 h-28 sm:w-36 sm:h-36">
+                  {visualStatus === "crashed" ? (
+                    <div className="w-36 h-36 sm:w-44 sm:h-44">
                       <CachedLottie
-                        key={`${activeRoom.round.id}-crash`}
+                        key={`${crashDisplay?.roundId ?? activeRoom.round.id}-crash`}
                         src={LOTTIE_ASSETS.ADDIS_JET_CRASH}
                         loop={false}
                         autoplay
-                        renderer="canvas"
+                        speed={0.3}
+                        holdLastFrame
+                        renderer="svg"
                         className="w-full h-full"
                       />
                     </div>
@@ -621,7 +752,7 @@ export function CrashGame({
                         src={LOTTIE_ASSETS.ADDIS_JET_3D}
                         loop
                         autoplay
-                        renderer="canvas"
+                        renderer="svg"
                         className="w-full h-full drop-shadow-[0_6px_18px_rgba(245,184,46,0.45)]"
                       />
                     </div>
@@ -631,7 +762,7 @@ export function CrashGame({
 
               {/* Center Live Multiplier / Boarding HUD */}
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
-                {status === "betting" ? (
+                {visualStatus === "betting" ? (
                   <div className="text-center space-y-1.5 bg-slate-950/75 px-6 py-3.5 rounded-xl border border-amber-400/45 backdrop-blur-md shadow-2xl">
                     <div className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-amber-300">
                       <Clock className="w-3.5 h-3.5 animate-spin" />
@@ -653,23 +784,27 @@ export function CrashGame({
                   <div className="text-center bg-slate-950/35 px-5 py-2 rounded-2xl backdrop-blur-[2px]">
                     <div
                       className={`text-5xl sm:text-6xl font-black font-mono-num tracking-tight drop-shadow-[0_6px_22px_rgba(0,0,0,0.95)] ${
-                        status === "crashed"
+                        visualStatus === "crashed"
                           ? "text-rose-500"
                           : liveMult >= 5
                             ? "text-emerald-400"
                             : "text-[#F5B82E]"
                       }`}
                     >
-                      {liveMult.toFixed(2)}x
+                      {(showingCrash && crashDisplay ? crashDisplay.crashPoint : liveMult).toFixed(2)}x
                     </div>
                     <div
                       className={`mt-0.5 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
-                        status === "crashed"
+                        visualStatus === "crashed"
                           ? "bg-rose-500/30 text-rose-200 border border-rose-400/50"
                           : "bg-emerald-500/25 text-emerald-200 border border-emerald-400/40"
                       }`}
                     >
-                      {status === "crashed" ? "FLEW AWAY • CRASHED!" : "ADDIS JET FLYING"}
+                      {visualStatus === "crashed"
+                        ? "FLEW AWAY • CRASHED!"
+                        : liveMult >= 10
+                          ? "SUPERSONIC CRUISE 40°"
+                          : "ADDIS JET FLYING"}
                     </div>
                   </div>
                 )}
