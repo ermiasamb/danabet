@@ -213,6 +213,126 @@ html.dark body {
   animation: winModalPop 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes cloudDriftSlow {
+  0% {
+    transform: translateX(110%);
+  }
+  100% {
+    transform: translateX(-140%);
+  }
+}
+
+@keyframes jetHoverBob {
+  0%, 100% {
+    transform: translateY(0px) rotate(-14deg);
+  }
+  50% {
+    transform: translateY(-5px) rotate(-17deg);
+  }
+}
+
+@keyframes afterburnerFlicker {
+  0%, 100% {
+    transform: scaleX(1) scaleY(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: scaleX(1.32) scaleY(0.84);
+    opacity: 0.72;
+  }
+}
+
+@keyframes gemBurstPop {
+  0% {
+    transform: perspective(500px) rotateY(90deg) scale(0.55);
+    opacity: 0.3;
+  }
+  65% {
+    transform: perspective(500px) rotateY(-8deg) scale(1.14);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(500px) rotateY(0deg) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes mineShake {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-6px, 4px); }
+  30% { transform: translate(6px, -4px); }
+  45% { transform: translate(-5px, -3px); }
+  60% { transform: translate(5px, 3px); }
+  75% { transform: translate(-3px, 2px); }
+}
+
+@keyframes floatBadgeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.85);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px) scale(0.95);
+  }
+}
+
+@keyframes kenoChuteBall {
+  0% {
+    transform: translateY(-28px) scale(0.55) rotate(-25deg);
+    opacity: 0;
+  }
+  65% {
+    transform: translateY(3px) scale(1.12) rotate(5deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.animate-cloud-slow {
+  animation: cloudDriftSlow 24s linear infinite;
+}
+
+.animate-cloud-med {
+  animation: cloudDriftSlow 15s linear infinite;
+}
+
+.animate-cloud-fast {
+  animation: cloudDriftSlow 9s linear infinite;
+}
+
+.animate-jet-hover {
+  animation: jetHoverBob 1.3s ease-in-out infinite;
+}
+
+.animate-afterburner {
+  transform-origin: right center;
+  animation: afterburnerFlicker 95ms ease-in-out infinite;
+}
+
+.animate-gem-pop {
+  animation: gemBurstPop 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-mine-shake {
+  animation: mineShake 420ms ease-in-out both;
+}
+
+.animate-float-badge {
+  animation: floatBadgeUp 1.1s ease-out forwards;
+}
+
+.animate-keno-ball {
+  animation: kenoChuteBall 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

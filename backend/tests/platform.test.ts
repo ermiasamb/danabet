@@ -510,7 +510,21 @@ describe("Danabet Core Platform Tests", () => {
 
     const settled = (await kenoSvc.settleRound(room.round.id))!;
     expect(settled.drawnNumbers).toHaveLength(20);
+    expect(settled.drawSequence).toHaveLength(20);
     expect(settled.ticketsSettled).toBeGreaterThanOrEqual(1);
+
+    // Instant Fast Keno Draw
+    const instant = await kenoSvc.playInstantDraw({
+      templateId: room.template.id,
+      userId: p.user.id,
+      mode: "real",
+      betAmount: 2000,
+      picks: [7, 14, 21, 35, 55, 72],
+      idempotencyKey: "keno-inst-1",
+    });
+    expect(instant.drawnNumbers).toHaveLength(20);
+    expect(instant.drawSequence).toHaveLength(20);
+    expect(["won", "lost"]).toContain(instant.status);
     expect((await ledgerSvc.verifyZeroSum()).balanced).toBe(true);
   });
 });

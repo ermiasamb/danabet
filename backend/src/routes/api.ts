@@ -826,6 +826,26 @@ export function createApiRouter(
     res.status(201).json(ticket);
   }));
 
+  router.post("/keno/instant", walletMutationLimiter, asyncHandler(async (req, res) => {
+    const body = z.object({
+      templateId: z.string().optional(),
+      mode: z.enum(["demo", "real"]).default("demo"),
+      betAmount: z.number().int().positive().max(10_000_000),
+      picks: z.array(z.number().int().min(1).max(80)).min(1).max(10),
+    }).parse(req.body);
+    const userId = extractOptionalUserId(req as unknown as { headers: Record<string, unknown>; cookies?: Record<string, string> });
+    const idemp = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const result = await kenoSvc.playInstantDraw({
+      templateId: body.templateId,
+      userId,
+      mode: body.mode,
+      betAmount: body.betAmount,
+      picks: body.picks,
+      idempotencyKey: idemp,
+    });
+    res.status(201).json(result);
+  }));
+
   router.post("/games/:slug/session", asyncHandler(async (req, res) => {
     const body = z.object({ mode: z.enum(["demo", "real"]).default("demo") }).parse(req.body);
     let userId: string | null = null;

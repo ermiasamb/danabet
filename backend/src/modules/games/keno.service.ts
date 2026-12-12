@@ -117,6 +117,16 @@ function deriveKenoDraw(serverSeed: string, roundId: string): number[] {
   return pool.slice(0, KENO_DRAW_COUNT).sort((a, b) => a - b);
 }
 
+function deriveKenoDrawSequence(serverSeed: string, roundId: string): number[] {
+  const pool = Array.from({ length: KENO_TOTAL_NUMBERS }, (_, i) => i + 1);
+  for (let i = 0; i < KENO_DRAW_COUNT; i++) {
+    const hex = hmacSha256(serverSeed, `${roundId}:keno:${i}`).slice(0, 8);
+    const j = i + (parseInt(hex, 16) % (pool.length - i));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, KENO_DRAW_COUNT);
+}
+
 async function ensureDemoBalance(conn: DbConn, userId: string): Promise<number> {
   const existing = await conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(userId);
   if (existing) return Number(existing.balance);
@@ -192,14 +202,24 @@ export async function getRoomsOverview(userId: string | null) {
     const myTickets = userId
       ? await db()
           .prepare(
-            `SELECT kt.id, kt.roundId, kt.mode, kt.betAmount, kt.picks, kt.matchesCount, kt.multiplierBps, kt.payoutAmount, kt.status, kt.createdAt
+            `SELECT kt.id, kt.roundId, kt.mode, kt.betAmount, kt.picks, kt.matchesCount, kt.multiplierBps, kt.payoutAmount, kt.status, kt.createdAt,
+                    kr.drawnNumbers AS roundDrawnNumbers, kr.status AS roundStatus
              FROM KenoTicket kt
              JOIN KenoRound kr ON kr.id = kt.roundId
              WHERE kr.templateId = ? AND kt.userId = ?
              ORDER BY kt.createdAt DESC LIMIT 15`,
           )
-          .all<KenoTicketRow>(tpl.id, userId)
+          .all<KenoTicketRow & { roundDrawnNumbers: string; roundStatus: string }>(tpl.id, userId)
       : [];
+
+    const freq = new Array<number>(KENO_TOTAL_NUMBERS + 1).fill(0);
+    for (const r of recentSettled) {
+      const nums = JSON.parse(r.drawnNumbers) as number[];
+      for (const n of nums) if (n >= 1 && n <= KENO_TOTAL_NUMBERS) freq[n]++;
+    }
+    const rankedNums = Array.from({ length: KENO_TOTAL_NUMBERS }, (_, idx) => ({ num: idx + 1, count: freq[idx + 1] }));
+    const hotNumbers = [...rankedNums].sort((a, b) => b.count - a.count || a.num - b.num).slice(0, 10).map((x) => x.num);
+    const coldNumbers = [...rankedNums].sort((a, b) => a.count - b.count || a.num - b.num).slice(0, 10).map((x) => x.num);
 
     rooms.push({
       template: {
@@ -216,10 +236,15 @@ export async function getRoomsOverview(userId: string | null) {
         serverSeedHash: openRound.serverSeedHash,
         ticketsCount: Number(openTicketsCount.cnt),
       },
+      hotNumbers,
+      coldNumbers,
       lastSettled: recentSettled[0]
         ? {
             id: recentSettled[0].id,
             drawnNumbers: JSON.parse(recentSettled[0].drawnNumbers) as number[],
+            drawSequence: recentSettled[0].serverSeed
+              ? deriveKenoDrawSequence(recentSettled[0].serverSeed, recentSettled[0].id)
+              : (JSON.parse(recentSettled[0].drawnNumbers) as number[]),
             serverSeedHash: recentSettled[0].serverSeedHash,
             serverSeed: recentSettled[0].serverSeed,
             settledAt: recentSettled[0].settledAt,
@@ -236,6 +261,7 @@ export async function getRoomsOverview(userId: string | null) {
         mode: t.mode,
         betAmount: Number(t.betAmount),
         picks: JSON.parse(t.picks) as number[],
+        drawnNumbers: t.roundStatus === "settled" ? (JSON.parse(t.roundDrawnNumbers) as number[]) : [],
         matchesCount: t.matchesCount,
         multiplier: Number((Number(t.multiplierBps) / 10000).toFixed(2)),
         payoutAmount: Number(t.payoutAmount),
@@ -417,12 +443,162 @@ export async function settleRound(roundId: string) {
       roundId: round.id,
       templateId: round.templateId,
       drawnNumbers: drawn,
+      drawSequence: deriveKenoDrawSequence(seed, round.id),
       ticketsSettled: tickets.length,
       totalWageredReal,
       totalPaidReal,
       serverSeedHash: round.serverSeedHash,
       serverSeed: seed,
       settledAt,
+    };
+  });
+}
+
+export async function playInstantDraw(params: {
+  templateId?: string;
+  userId: string | null;
+  mode: KenoMode;
+  betAmount: number;
+  picks: number[];
+  idempotencyKey?: string;
+}) {
+  const cfg = await getKenoConfig();
+  if (!cfg.enabled) throw new ApiError(403, "GAME_PAUSED", "Keno is temporarily paused by administrator");
+  if (params.mode === "demo" && !cfg.allowDemo) throw new ApiError(403, "MODE_DISABLED", "Keno Demo play is disabled");
+  if (params.mode === "real" && !cfg.allowReal) throw new ApiError(403, "MODE_DISABLED", "Keno Real ETB play is disabled");
+  if (params.mode === "real" && !params.userId) throw new ApiError(401, "AUTH_REQUIRED", "Sign in to play Keno with real ETB");
+
+  assertSantim(params.betAmount, "betAmount");
+  const uniquePicks = Array.from(new Set(params.picks.map((n) => Math.trunc(n)))).sort((a, b) => a - b);
+  if (uniquePicks.length < 1 || uniquePicks.length > KENO_MAX_PICKS) {
+    throw new ApiError(400, "INVALID_PICKS", `Pick between 1 and ${KENO_MAX_PICKS} numbers`);
+  }
+  for (const n of uniquePicks) {
+    if (!Number.isInteger(n) || n < 1 || n > KENO_TOTAL_NUMBERS) {
+      throw new ApiError(400, "INVALID_NUMBER", `Numbers must be between 1 and ${KENO_TOTAL_NUMBERS}`);
+    }
+  }
+
+  return tx(async (conn) => {
+    const tpl = params.templateId
+      ? await conn.prepare("SELECT * FROM KenoRoomTemplate WHERE id = ?").get<KenoTemplateRow>(params.templateId)
+      : await conn.prepare("SELECT * FROM KenoRoomTemplate WHERE isActive = 1 ORDER BY minBet ASC LIMIT 1").get<KenoTemplateRow>();
+    if (!tpl) throw new ApiError(404, "TEMPLATE_NOT_FOUND", "Keno room not found");
+    if (params.betAmount < tpl.minBet || params.betAmount > tpl.maxBet) {
+      throw new ApiError(
+        400,
+        "INVALID_BET",
+        `Bet for ${tpl.name} must be between ${(tpl.minBet / 100).toFixed(0)} and ${(tpl.maxBet / 100).toFixed(0)} ETB`,
+      );
+    }
+
+    const roundId = newId();
+    const ticketId = newId();
+    const serverSeed = randomToken(24);
+    const serverSeedHash = sha256Hex(serverSeed);
+    const drawSequence = deriveKenoDrawSequence(serverSeed, roundId);
+    const drawnNumbers = [...drawSequence].sort((a, b) => a - b);
+    const drawnSet = new Set(drawnNumbers);
+    const matchedNumbers = uniquePicks.filter((p) => drawnSet.has(p));
+    const paytable = getKenoPaytable(uniquePicks.length, cfg.targetRtpBps);
+    const mult = paytable[matchedNumbers.length] ?? 0;
+    const multBps = Math.round(mult * 10000);
+    const payout = mult > 0 ? Math.floor((params.betAmount * multBps) / 10000) : 0;
+    const idemp = params.idempotencyKey || `keno-inst-${ticketId}`;
+    const settledAt = nowIso();
+    let balanceAfter: number | undefined;
+
+    if (params.mode === "real" && params.userId) {
+      const w = await conn
+        .prepare(forUpdate("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?"))
+        .get<{ balance: number; lockedBalance: number }>(params.userId);
+      if (!w || w.balance - w.lockedBalance < params.betAmount) {
+        throw new ApiError(400, "INSUFFICIENT_BALANCE", "Insufficient spendable ETB balance");
+      }
+      await postTransaction({
+        type: "KENO_BET",
+        referenceType: "keno",
+        referenceId: roundId,
+        idempotencyKey: `${idemp}-bet`,
+        entries: [
+          { accountCode: userAccountCode(params.userId), direction: "DEBIT", amount: params.betAmount },
+          { accountCode: HOUSE_REVENUE, direction: "CREDIT", amount: params.betAmount },
+        ],
+      });
+      if (payout > 0) {
+        await postTransaction({
+          type: "KENO_WIN",
+          referenceType: "keno",
+          referenceId: roundId,
+          idempotencyKey: `${idemp}-win`,
+          entries: [
+            { accountCode: HOUSE_REVENUE, direction: "DEBIT", amount: payout },
+            { accountCode: userAccountCode(params.userId), direction: "CREDIT", amount: payout },
+          ],
+        });
+      }
+      const updatedW = (await conn
+        .prepare("SELECT balance, lockedBalance FROM Wallet WHERE userId = ?")
+        .get<{ balance: number; lockedBalance: number }>(params.userId))!;
+      balanceAfter = updatedW.balance - updatedW.lockedBalance;
+    } else if (params.userId) {
+      const bal = await ensureDemoBalance(conn, params.userId);
+      if (bal < params.betAmount) {
+        throw new ApiError(400, "INSUFFICIENT_DEMO_BALANCE", "Insufficient demo balance — tap Reset Demo");
+      }
+      await conn
+        .prepare("UPDATE DemoBalance SET balance = balance - ? + ?, updatedAt = ? WHERE userId = ?")
+        .run(params.betAmount, payout, settledAt, params.userId);
+      const updated = (await conn.prepare("SELECT balance FROM DemoBalance WHERE userId = ?").get<{ balance: number }>(params.userId))!;
+      balanceAfter = updated.balance;
+    }
+
+    await conn
+      .prepare(
+        `INSERT INTO KenoRound (id, templateId, status, serverSeedHash, serverSeed, drawnNumbers, drawsAt, settledAt)
+         VALUES (?, ?, 'settled', ?, ?, ?, ?, ?)`,
+      )
+      .run(roundId, tpl.id, serverSeedHash, serverSeed, JSON.stringify(drawnNumbers), settledAt, settledAt);
+
+    await conn
+      .prepare(
+        `INSERT INTO KenoTicket
+         (id, roundId, userId, mode, betAmount, picks, matchesCount, multiplierBps, payoutAmount, status, idempotencyKey, settledAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        ticketId,
+        roundId,
+        params.userId,
+        params.mode,
+        params.betAmount,
+        JSON.stringify(uniquePicks),
+        matchedNumbers.length,
+        multBps,
+        payout,
+        payout > 0 ? "won" : "lost",
+        idemp,
+        settledAt,
+      );
+
+    return {
+      ticketId,
+      roundId,
+      templateId: tpl.id,
+      mode: params.mode,
+      betAmount: params.betAmount,
+      picks: uniquePicks,
+      drawnNumbers,
+      drawSequence,
+      matchedNumbers,
+      matchesCount: matchedNumbers.length,
+      multiplier: mult,
+      payoutAmount: payout,
+      status: payout > 0 ? ("won" as const) : ("lost" as const),
+      serverSeedHash,
+      serverSeed,
+      settledAt,
+      ...(balanceAfter !== undefined ? { balanceAfter } : {}),
     };
   });
 }

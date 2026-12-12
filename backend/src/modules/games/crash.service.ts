@@ -90,8 +90,8 @@ export function deriveCrashPointBps(serverSeed: string, roundId: string, targetR
 
 export function computeElapsedMultiplierBps(startedAtIso: string, maxMultiplierBps: number, nowMs = Date.now()): number {
   const elapsedSec = Math.max(0, (nowMs - new Date(startedAtIso).getTime()) / 1000);
-  // Smooth exponential ascent: ~1.00x at 0s, ~1.65x at 6s, ~2.72x at 12s, ~10x at 28s
-  const mult = Math.exp(0.082 * elapsedSec);
+  // Crisp Aviator/JetX-grade exponential ascent: 1.00x at 0s, ~2.00x at 6.0s, ~5.00x at 14.0s
+  const mult = Math.exp(0.115 * elapsedSec);
   const bps = Math.floor(mult * 100) * 100;
   return Math.min(maxMultiplierBps, Math.max(10000, bps));
 }
@@ -238,7 +238,7 @@ export async function getRoomsOverview(userId: string | null) {
         .all<Record<string, unknown>>(userId)
     : [];
 
-  return { config: cfg, rooms, myBets };
+  return { config: cfg, serverNow: nowIso(), rooms, myBets };
 }
 
 export async function placeBet(params: {
