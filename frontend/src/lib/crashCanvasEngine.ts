@@ -207,14 +207,14 @@ export class CrashCanvasWorld {
     // Acquire inactive slot from object pool
     let slot = this.parachutePool.find((p) => !p.active);
     if (!slot) {
-      // Recycle oldest drop if pool full
       slot = this.parachutePool.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest), this.parachutePool[0]);
     }
     slot.active = true;
-    slot.x = this.lastJetX + (Math.random() * 24 - 12);
-    slot.y = this.lastJetY + 10;
-    slot.vx = -38 - Math.random() * 32;
-    slot.vy = 48 + Math.random() * 24;
+    // Always spawn above and behind (to the left of) the aircraft
+    slot.x = this.lastJetX - 44 - Math.random() * 42;
+    slot.y = Math.max(46, this.lastJetY - 28 - Math.random() * 28);
+    slot.vx = -60 - Math.random() * 38;
+    slot.vy = 18 + Math.random() * 14;
     slot.age = 0;
     slot.swayPhase = Math.random() * Math.PI * 2;
     slot.label = label;
@@ -296,11 +296,11 @@ export class CrashCanvasWorld {
       this.flyAwayScale = Math.max(0.28, this.flyAwayScale - 0.55 * dt);
     }
 
-    // Centered viewport framing: rests horizontally (0°) on runway at takeoff/countdown, lifts smoothly into center frame as speed builds
-    const liftT = status === "betting" ? 0 : clamp(Math.log(Math.max(1, serverMult)) / Math.log(2.4), 0, 1);
+    // Centered upper-sky framing: rests horizontally (0°) on runway at countdown, lifts cleanly above lower multiplier HUD
+    const liftT = status === "betting" ? 0 : clamp(Math.log(Math.max(1, serverMult)) / Math.log(2.2), 0, 1);
     const restX = width * 0.5;
-    const restY = runwayY - 22;
-    const centerCruiseY = height * 0.42;
+    const restY = runwayY - 26;
+    const centerCruiseY = height * 0.34;
 
     const bob = isFlying ? Math.sin(timeSec * 3.6) * 4.5 : 0;
     const jetX = restX + (isCrashed ? this.flyAwayOffsetX : 0);
@@ -477,20 +477,29 @@ export class CrashCanvasWorld {
 
   private renderParachutes(ctx: CanvasRenderingContext2D, _width: number, height: number, dt: number) {
     ctx.save();
+    const maxMidAirY = height * 0.62;
     for (const p of this.parachutePool) {
       if (!p.active) continue;
       p.age += dt;
-      p.x += p.vx * dt + Math.sin(p.age * 3.8 + p.swayPhase) * 18 * dt;
+      p.x += p.vx * dt + Math.sin(p.age * 3.8 + p.swayPhase) * 14 * dt;
       p.y += p.vy * dt;
 
-      // Recycle once below bottom edge of canvas
-      if (p.y > height + 54) {
+      // Fade out smoothly in mid-air before ever reaching the ground/runway
+      const fadeOut =
+        p.age > 2.2
+          ? Math.max(0, 1 - (p.age - 2.2) / 0.7)
+          : p.y > maxMidAirY - 36
+            ? Math.max(0, (maxMidAirY - p.y) / 36)
+            : 1;
+
+      if (fadeOut <= 0.02 || p.x < -110 || p.y >= maxMidAirY) {
         p.active = false;
         continue;
       }
 
       const tilt = Math.sin(p.age * 3.8 + p.swayPhase) * 0.14;
       ctx.save();
+      ctx.globalAlpha = fadeOut * clamp(p.age * 5, 0, 1);
       ctx.translate(p.x, p.y);
       ctx.rotate(tilt);
 
