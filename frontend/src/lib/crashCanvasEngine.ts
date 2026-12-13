@@ -102,6 +102,9 @@ export class CrashCanvasWorld {
   // Last computed jet screen position so parachute drops originate directly at the aircraft
   public lastJetX = 200;
   public lastJetY = 180;
+  private frozenCurveEndX = 0;
+  private frozenCurveEndY = 0;
+  private hasFrozenCurveEnd = false;
 
   constructor() {
     this.initEntities();
@@ -201,6 +204,7 @@ export class CrashCanvasWorld {
     this.flyAwayScale = 1;
     this.flyAwayVx = 0;
     this.flyAwayVy = 0;
+    this.hasFrozenCurveEnd = false;
   }
 
   spawnParachuteDrop(label: string, payoutText: string, multText: string, isMine: boolean) {
@@ -313,9 +317,170 @@ export class CrashCanvasWorld {
     const pitchDeg = status === "betting" ? 0 : isCrashed ? -22 : -13.5 * clamp((serverMult - 1.0) / 1.2, 0, 1);
     const jetScale = isCrashed ? this.flyAwayScale : 1;
 
+    // 5b. Exponential Climax Graph & Contrail Trailer behind the Aircraft
+    const pitchRad = (pitchDeg * Math.PI) / 180;
+    const tailX = jetX - Math.cos(pitchRad) * 34 * jetScale;
+    const tailY = jetY - Math.sin(pitchRad) * 34 * jetScale + 4 * jetScale;
+    if (isFlying) {
+      this.frozenCurveEndX = tailX;
+      this.frozenCurveEndY = tailY;
+      this.hasFrozenCurveEnd = true;
+    }
+    this.renderClimaxGraph(
+      ctx,
+      width,
+      height,
+      runwayY,
+      groundAlpha,
+      status,
+      serverMult,
+      isCrashed && this.hasFrozenCurveEnd ? this.frozenCurveEndX : tailX,
+      isCrashed && this.hasFrozenCurveEnd ? this.frozenCurveEndY : tailY,
+      timeSec,
+    );
+
     if (jetX < width + 180 && jetY > -180) {
       this.drawAircraft(ctx, jetX, jetY, pitchDeg, jetScale, isFlying || isCrashed, timeSec);
     }
+  }
+
+  private renderClimaxGraph(
+    ctx: CanvasRenderingContext2D,
+    width: number,
+    height: number,
+    runwayY: number,
+    groundAlpha: number,
+    status: "betting" | "flying" | "crashed",
+    mult: number,
+    endX: number,
+    endY: number,
+    timeSec: number,
+  ) {
+    const graphLeft = 42;
+    const graphBottom = lerp(height - 26, runwayY - 8, groundAlpha);
+    const graphTop = 44;
+
+    ctx.save();
+
+    // Subtle Y-axis & X-axis graph gridlines + multiplier scale labels
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.14)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(graphLeft, graphTop);
+    ctx.lineTo(graphLeft, graphBottom);
+    ctx.lineTo(width - 18, graphBottom);
+    ctx.stroke();
+
+    const maxScaleMult = Math.max(2.0, mult * 1.15);
+    const labelLevels = 4;
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= labelLevels; i++) {
+      const frac = i / labelLevels;
+      const gy = lerp(graphBottom, graphTop + 14, frac);
+      const val = 1.0 + (maxScaleMult - 1.0) * frac;
+
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.08)";
+      ctx.beginPath();
+      ctx.moveTo(graphLeft, gy);
+      ctx.lineTo(width - 18, gy);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(203, 213, 225, 0.62)";
+      ctx.fillText(`${val.toFixed(val >= 10 ? 0 : 1)}x`, graphLeft - 6, gy);
+    }
+
+    if (status === "betting") {
+      ctx.restore();
+      return;
+    }
+
+    const isCrashed = status === "crashed";
+    const clampedEndX = clamp(endX, graphLeft + 12, width - 20);
+    const clampedEndY = clamp(endY, graphTop, graphBottom - 2);
+    const spanX = Math.max(20, clampedEndX - graphLeft);
+
+    // Sample an exponential climb curve from origin (graphLeft, graphBottom) to aircraft tail
+    const steps = 36;
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = graphLeft + spanX * t;
+      // Exponential curve power rises with multiplier for dramatic climax shape
+      const expPow = 1.65 + clamp((mult - 1) * 0.12, 0, 1.35);
+      const y = lerp(graphBottom, clampedEndY, Math.pow(t, expPow));
+      pts.push({ x, y });
+    }
+
+    // Shaded gradient area beneath the climax curve
+    const areaGrad = ctx.createLinearGradient(0, clampedEndY, 0, graphBottom);
+    if (isCrashed) {
+      areaGrad.addColorStop(0, "rgba(244, 63, 94, 0.34)");
+      areaGrad.addColorStop(0.65, "rgba(244, 63, 94, 0.10)");
+      areaGrad.addColorStop(1, "rgba(244, 63, 94, 0.01)");
+    } else {
+      areaGrad.addColorStop(0, "rgba(245, 184, 46, 0.32)");
+      areaGrad.addColorStop(0.55, "rgba(16, 185, 129, 0.14)");
+      areaGrad.addColorStop(1, "rgba(245, 184, 46, 0.01)");
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(graphLeft, graphBottom);
+    for (const p of pts) {
+      ctx.lineTo(p.x, p.y);
+    }
+    ctx.lineTo(clampedEndX, graphBottom);
+    ctx.closePath();
+    ctx.fillStyle = areaGrad;
+    ctx.fill();
+
+    // Glowing primary trajectory curve line
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = isCrashed ? "#FB7185" : "#FDE047";
+    ctx.shadowColor = isCrashed ? "rgba(244, 63, 94, 0.85)" : "rgba(245, 184, 46, 0.85)";
+    ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.restore();
+
+    // Animated jet contrail / trailer ribbon directly behind aircraft tail
+    if (!isCrashed) {
+      const trailLen = 84;
+      const trailGrad = ctx.createLinearGradient(clampedEndX - trailLen, clampedEndY + 12, clampedEndX, clampedEndY);
+      trailGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      trailGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.35)");
+      trailGrad.addColorStop(1, "rgba(253, 224, 71, 0.85)");
+
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = 5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const u = i / 12;
+        const tx = clampedEndX - trailLen * (1 - u);
+        const wave = Math.sin(timeSec * 18 + u * 6) * (1 - u) * 2.5;
+        const ty = clampedEndY + (1 - u) * 14 + wave;
+        if (i === 0) ctx.moveTo(tx, ty);
+        else ctx.lineTo(tx, ty);
+      }
+      ctx.stroke();
+
+      // Luminous apex node at curve tip
+      ctx.fillStyle = "#FEF08A";
+      ctx.beginPath();
+      ctx.arc(clampedEndX, clampedEndY, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
   }
 
   private renderSpaceStage(

@@ -197,7 +197,7 @@ export function CrashGame({
   const [config, setConfig] = useState<CrashConfig | null>(null);
   const [selectedTplId, setSelectedTplId] = useState<string | null>(null);
   const [mode, setMode] = useState<"demo" | "real">("demo");
-  const [dualMode, setDualMode] = useState<boolean>(false);
+  const [dualMode, setDualMode] = useState<boolean>(true);
   const [slot1, setSlot1] = useState<BetSlotState>(() => makeDefaultSlot(2000));
   const [slot2, setSlot2] = useState<BetSlotState>(() => makeDefaultSlot(1000));
 
@@ -863,10 +863,10 @@ export function CrashGame({
           </span>
         </div>
 
-        {/* Row 2: Compact Manual Bet Input + Auto Cashout + Compact Action Button */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
-          {/* Compact Manual ETB Input */}
-          <div className="flex items-center bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded-lg px-2 py-1 w-28 shrink-0">
+        {/* Row 2: Compact Half-Width Manual Bet Input + Auto Cashout + Compact Action Button */}
+        <div className="flex items-center gap-1 w-full min-w-0">
+          {/* Compact Manual ETB Input (half previous width) */}
+          <div className="flex items-center bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded-lg px-1.5 py-1 w-14 shrink-0">
             <input
               type="number"
               min={minEtb}
@@ -886,13 +886,12 @@ export function CrashGame({
                 }));
               }}
               aria-label={`Bet ${slotNum} stake in ETB`}
-              className="w-full bg-transparent text-xs font-mono-num font-bold text-slate-900 dark:text-white focus:outline-none disabled:opacity-50"
+              className="w-full min-w-0 bg-transparent text-[11px] font-mono-num font-bold text-slate-900 dark:text-white focus:outline-none disabled:opacity-50"
             />
-            <span className="text-[10px] font-bold text-slate-400 ml-1">ETB</span>
           </div>
 
           {/* Compact Auto Cashout */}
-          <div className="flex items-center gap-1 bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded-lg px-2 py-1 shrink-0">
+          <div className="flex items-center gap-0.5 bg-slate-50 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 rounded-lg px-1.5 py-1 shrink-0">
             <label className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer">
               <input
                 type="checkbox"
@@ -912,41 +911,41 @@ export function CrashGame({
               value={slot.autoCashout}
               onChange={(e) => setSlot((s) => ({ ...s, autoCashout: e.target.value }))}
               aria-label={`Bet ${slotNum} auto cashout multiplier`}
-              className="w-12 bg-transparent text-xs font-mono-num font-bold text-slate-900 dark:text-white focus:outline-none disabled:opacity-40 text-right"
+              className="w-10 min-w-0 bg-transparent text-[11px] font-mono-num font-bold text-slate-900 dark:text-white focus:outline-none disabled:opacity-40 text-right"
             />
             <span className="text-[10px] font-bold text-slate-400">x</span>
           </div>
 
-          {/* Compact Primary CTA */}
-          <div className="flex-1 min-w-[125px]">
+          {/* Compact Primary CTA (tight horizontal padding so all inputs stay intact inside card) */}
+          <div className="flex-1 min-w-0">
             {lockedOut && hasActiveBet ? (
               <button
                 disabled
-                className="w-full py-1.5 px-3 rounded-lg bg-slate-800/80 border border-rose-500/40 text-rose-400 font-black text-xs cursor-not-allowed flex items-center justify-center gap-1 opacity-80"
+                className="w-full py-1.5 px-2 rounded-lg bg-slate-800/80 border border-rose-500/40 text-rose-400 font-black text-[11px] cursor-not-allowed flex items-center justify-center gap-1 opacity-80 whitespace-nowrap truncate"
               >
-                <Lock className="w-3.5 h-3.5" />
+                <Lock className="w-3 h-3 shrink-0" />
                 LOCKED
               </button>
             ) : hasActiveBet && visualStatus === "flying" ? (
               <button
                 disabled={!canCashoutNow}
                 onClick={() => handleCashout(slotNum)}
-                className="w-full py-1.5 px-3 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs shadow-[0_0_16px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1 active:scale-[0.98]"
+                className="w-full py-1.5 px-2 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-[11px] shadow-[0_0_16px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1 active:scale-[0.98] whitespace-nowrap truncate"
               >
-                <Coins className="w-3.5 h-3.5" />
-                CASH OUT {formatEtb(Math.floor((betAmt * Math.round(displayMult * 10000)) / 10000))}
+                <Coins className="w-3 h-3 shrink-0" />
+                CASH {formatEtb(Math.floor((betAmt * Math.round(displayMult * 10000)) / 10000))}
               </button>
             ) : hasActiveBet && activeRoom?.round.status === "betting" ? (
-              <div className="w-full py-1.5 px-3 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-xs text-center">
+              <div className="w-full py-1.5 px-2 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-400 font-bold text-[11px] text-center whitespace-nowrap truncate">
                 Locked ({formatEtb(betAmt)})
               </div>
             ) : (
               <button
                 disabled={!canBetNow}
                 onClick={() => handlePlaceBet(slotNum)}
-                className="w-full py-1.5 px-3 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-black text-xs shadow-sm transition flex items-center justify-center gap-1 active:scale-[0.98]"
+                className="w-full py-1.5 px-2 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-black text-[11px] shadow-sm transition flex items-center justify-center gap-1 active:scale-[0.98] whitespace-nowrap truncate"
               >
-                {lockedOut ? <Lock className="w-3.5 h-3.5" /> : <Zap className="w-3.5 h-3.5" />}
+                {lockedOut ? <Lock className="w-3 h-3 shrink-0" /> : <Zap className="w-3 h-3 shrink-0" />}
                 {activeRoom?.round.status === "betting"
                   ? `BET ${(slot.amount / 100).toFixed(0)} ETB`
                   : lockedOut
