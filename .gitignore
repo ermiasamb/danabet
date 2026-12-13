@@ -6,6 +6,7 @@ dist/
 *.db-wal
 .env
 backend/.env
+deploy/.env.docker
 frontend/.env.local
 admin_portal/.env.local
 uploads/

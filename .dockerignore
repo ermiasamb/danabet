@@ -1,0 +1,16 @@
+.git
+.gitignore
+**/node_modules
+**/.next
+**/dist
+**/*.db
+**/*.db-shm
+**/*.db-wal
+**/*.tsbuildinfo
+**/.env
+**/.env.*
+!deploy/.env.docker.example
+uploads
+backups
+logs
+.run
