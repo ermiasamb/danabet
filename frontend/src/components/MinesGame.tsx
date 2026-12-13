@@ -10,6 +10,9 @@ import {
   Wand2,
   Volume2,
   VolumeX,
+  ChevronDown,
+  Minus,
+  Plus,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
@@ -50,8 +53,7 @@ interface MinesConfig {
   rulesText: string;
 }
 
-const STAKE_CHIPS = [500, 1000, 2000, 5000, 10000, 25000];
-const MINE_PRESETS = [1, 3, 5, 10, 15, 20];
+const BASE_STAKE_CHIPS = [500, 1000, 2000, 5000, 10000, 25000, 50000, 100000];
 
 function previewStepMultiplier(safePicked: number, mineCount: number, rtpBps: number): number {
   if (safePicked <= 0) return 1.0;
@@ -135,17 +137,45 @@ export function MinesGame({
     }
   }, [isActive, session?.revealedTiles.length]);
 
-  const upcomingSteps = useMemo(() => {
-    const curCount = isActive && session ? session.revealedTiles.length : 0;
-    const activeMines = isActive && session ? session.mineCount : mineCount;
-    const rtpBps = config?.targetRtpBps ?? 9650;
-    const maxSafe = 25 - activeMines;
-    const steps: Array<{ step: number; mult: number }> = [];
-    for (let s = curCount + 1; s <= Math.min(maxSafe, curCount + 4); s++) {
-      steps.push({ step: s, mult: previewStepMultiplier(s, activeMines, rtpBps) });
+  const minBet = config?.minBetSantim ?? 500;
+  const maxBet = config?.maxBetSantim ?? 100000;
+  const minMines = config?.minMines ?? 1;
+  const maxMines = config?.maxMines ?? 24;
+
+  const stakeOptions = useMemo(() => {
+    const filtered = BASE_STAKE_CHIPS.filter((amt) => amt >= minBet && amt <= maxBet);
+    if (!filtered.includes(betAmount)) {
+      filtered.push(betAmount);
+      filtered.sort((a, b) => a - b);
     }
-    return steps;
+    return filtered;
+  }, [minBet, maxBet, betAmount]);
+
+  const mineOptions = useMemo(() => {
+    const list: number[] = [];
+    for (let m = minMines; m <= maxMines; m++) {
+      list.push(m);
+    }
+    return list;
+  }, [minMines, maxMines]);
+
+  const nextDisplayMult = useMemo(() => {
+    if (isActive && session) return session.nextMultiplier;
+    const rtpBps = config?.targetRtpBps ?? 9650;
+    return previewStepMultiplier(1, mineCount, rtpBps);
   }, [isActive, session, mineCount, config?.targetRtpBps]);
+
+  const stepBet = (dir: -1 | 1) => {
+    if (isActive) return;
+    const idx = stakeOptions.indexOf(betAmount);
+    if (dir === -1) {
+      if (idx > 0) setBetAmount(stakeOptions[idx - 1]);
+      else setBetAmount(Math.max(minBet, Math.floor(betAmount / 2 / 100) * 100));
+    } else {
+      if (idx >= 0 && idx < stakeOptions.length - 1) setBetAmount(stakeOptions[idx + 1]);
+      else setBetAmount(Math.min(maxBet, betAmount * 2));
+    }
+  };
 
   const handleStart = async () => {
     if (mode === "real" && !token) {
@@ -267,19 +297,21 @@ export function MinesGame({
     }
   };
 
+  const displayMines = isActive && session ? session.mineCount : mineCount;
+
   return (
-    <div className="space-y-3">
+    <div className="max-w-[560px] mx-auto space-y-2.5">
       <ConfettiCannon active={confetti} />
       <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
-      {/* Compact Single-Row Header */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+      {/* Compact Single-Row Top Header */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
         <div className="flex items-center gap-2">
           <Gem className="w-4 h-4 text-emerald-400" />
-          <span className="text-xs sm:text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white">
-            Gem Mines (5×5)
+          <span className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+            Gem Mines
           </span>
-          <span className="hidden sm:inline text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+          <span className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
             · RTP {((config?.targetRtpBps ?? 9650) / 100).toFixed(1)}%
           </span>
         </div>
@@ -291,21 +323,21 @@ export function MinesGame({
               setSfxOn(next);
               gameAudio.setSfxEnabled(next);
             }}
-            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
+            aria-label={sfxOn ? "Mute sound effects" : "Enable sound effects"}
+            className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 ${
               sfxOn
                 ? "bg-amber-500/15 border-amber-400/40 text-amber-500"
                 : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
             }`}
           >
             {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            SFX
           </button>
 
-          <div className="flex bg-slate-100 dark:bg-[#07090F] p-0.5 rounded border border-slate-200 dark:border-white/10 text-[11px] font-bold">
+          <div className="flex bg-slate-100 dark:bg-[#07090F] p-0.5 rounded-lg border border-slate-200 dark:border-white/10 text-[10px] font-bold">
             <button
               disabled={isActive}
               onClick={() => setMode("demo")}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-2 py-1 rounded transition ${
                 mode === "demo" ? "bg-[#F5B82E] text-slate-950" : "text-slate-600 dark:text-slate-400"
               }`}
             >
@@ -317,7 +349,7 @@ export function MinesGame({
                 if (!token) onRequireAuth();
                 else setMode("real");
               }}
-              className={`px-2.5 py-1 rounded transition ${
+              className={`px-2 py-1 rounded transition ${
                 mode === "real" ? "bg-emerald-500 text-slate-950" : "text-slate-600 dark:text-slate-400"
               }`}
             >
@@ -327,307 +359,269 @@ export function MinesGame({
         </div>
       </div>
 
-      {/* Main Arena: Compact Controls Left + Custom Cave 5x5 Vault Right */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-        {/* Compact Controls Card */}
-        <div className="lg:col-span-4 bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3.5 space-y-3 shadow-sm">
-          {/* Bet Chips */}
-          <div>
-            <div className="flex justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-              <span>Bet Amount</span>
-              <span className="font-mono-num text-amber-600 dark:text-[#F5B82E]">{formatEtb(betAmount)}</span>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {STAKE_CHIPS.map((amt) => (
-                <button
-                  key={amt}
-                  disabled={isActive}
-                  onClick={() => setBetAmount(amt)}
-                  className={`px-2 py-1 rounded text-[11px] font-bold font-mono-num border transition ${
-                    betAmount === amt
-                      ? "bg-[#F5B82E] text-slate-950 border-amber-400"
-                      : "bg-slate-100 dark:bg-[#07090F] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10"
-                  }`}
-                >
-                  {(amt / 100).toFixed(0)}
-                </button>
-              ))}
-              <button
+      {/* Narrowed Compact Play Area with Integrated Top Bar, 5x5 Grid, and Bottom Control Dock */}
+      <div
+        className={`relative rounded-2xl border-2 border-amber-500/40 overflow-hidden shadow-2xl flex flex-col justify-between ${
+          boardShake ? "animate-mine-shake" : ""
+        }`}
+      >
+        <div
+          className="absolute inset-0 bg-cover bg-center"
+          style={{ backgroundImage: "url('/images/mines-bg.jpg')" }}
+        />
+        <div className="absolute inset-0 bg-slate-950/65 backdrop-blur-[1px]" />
+
+        <div className="relative z-10 p-3 sm:p-4 space-y-3">
+          {/* Top Bar inside Play Area: Mines/Gems Dropdown + Next Multiplier Pill */}
+          <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
+            <div className="relative flex-1">
+              <select
                 disabled={isActive}
-                onClick={() => setBetAmount(Math.max(config?.minBetSantim ?? 500, Math.floor(betAmount / 2 / 100) * 100))}
-                className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
+                value={displayMines}
+                onChange={(e) => setMineCount(Number(e.target.value))}
+                aria-label="Select number of mines and gems"
+                className="w-full appearance-none bg-slate-900/90 hover:bg-slate-800/95 border border-sky-400/40 text-white text-xs font-bold rounded-full pl-3 pr-7 py-1.5 cursor-pointer focus:outline-none focus:border-amber-400 disabled:opacity-70 disabled:cursor-not-allowed shadow-inner"
               >
-                1/2
-              </button>
-              <button
-                disabled={isActive}
-                onClick={() => setBetAmount(Math.min(config?.maxBetSantim ?? 100000, betAmount * 2))}
-                className="px-2 py-1 rounded text-[11px] font-bold bg-slate-100 dark:bg-[#07090F] border border-slate-300 dark:border-white/10 text-slate-600 dark:text-slate-300"
-              >
-                2x
-              </button>
-            </div>
-          </div>
-
-          {/* Mines Count */}
-          <div>
-            <div className="flex justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
-              <span>Mines / Gems</span>
-              <span className="font-mono-num text-rose-500">
-                {mineCount} 💣 · {25 - mineCount} 💎
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-1 mb-1.5">
-              {MINE_PRESETS.map((m) => (
-                <button
-                  key={m}
-                  disabled={isActive}
-                  onClick={() => setMineCount(m)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-bold font-mono-num border transition ${
-                    mineCount === m
-                      ? "bg-rose-500 text-white border-rose-400"
-                      : "bg-slate-100 dark:bg-[#07090F] text-slate-700 dark:text-slate-300 border-slate-300 dark:border-white/10"
-                  }`}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
-            <input
-              type="range"
-              min={config?.minMines ?? 1}
-              max={config?.maxMines ?? 24}
-              disabled={isActive}
-              value={mineCount}
-              onChange={(e) => setMineCount(Number(e.target.value))}
-              className="w-full accent-[#F5B82E]"
-            />
-          </div>
-
-          {/* Compact Live Payout Summary */}
-          <div className="grid grid-cols-2 gap-2 bg-slate-50 dark:bg-[#07090F] p-2.5 rounded-lg border border-slate-200 dark:border-white/10 text-[11px]">
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block">Current Win</span>
-              <strong className="text-sm font-mono-num text-[#F5B82E]">
-                {session ? `${session.multiplier.toFixed(2)}x (${formatEtb(session.payoutPreview)})` : formatEtb(betAmount)}
-              </strong>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block">Next Gem</span>
-              <strong className="text-sm font-mono-num text-emerald-500">
-                {session ? `${session.nextMultiplier.toFixed(2)}x` : `${upcomingSteps[0]?.mult.toFixed(2) ?? "1.12"}x`}
-              </strong>
-            </div>
-          </div>
-
-          {/* Primary CTA */}
-          {isActive ? (
-            <div className="space-y-1.5">
-              <button
-                disabled={busy || !session?.canCashout}
-                onClick={handleCashout}
-                className="w-full py-3 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm shadow-[0_0_20px_rgba(16,185,129,0.4)] transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
-              >
-                <Coins className="w-4 h-4" />
-                {session?.canCashout ? `CASH OUT ${formatEtb(session.payoutPreview)}` : "PICK A GEM"}
-              </button>
-              <button
-                disabled={busy}
-                onClick={handleRandomPick}
-                className="w-full py-2 rounded-lg bg-slate-100 dark:bg-[#07090F] hover:bg-slate-200 dark:hover:bg-white/10 border border-slate-300 dark:border-white/15 text-[11px] font-bold text-slate-800 dark:text-amber-300 inline-flex items-center justify-center gap-1.5"
-              >
-                <Wand2 className="w-3.5 h-3.5" />
-                Pick Random Tile
-              </button>
-            </div>
-          ) : (
-            <button
-              disabled={busy}
-              onClick={handleStart}
-              className="w-full py-3 rounded-lg bg-gradient-to-r from-[#F5B82E] to-amber-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-sm shadow-md transition flex items-center justify-center gap-1.5 active:scale-[0.98]"
-            >
-              {session ? <RotateCcw className="w-4 h-4" /> : <Sparkles className="w-4 h-4" />}
-              {session ? `PLAY AGAIN (${formatEtb(betAmount)})` : `START VAULT (${formatEtb(betAmount)})`}
-            </button>
-          )}
-
-          {/* Compact Recent Runs Inside Control Card */}
-          {history.length > 0 && (
-            <div className="pt-2 border-t border-slate-200 dark:border-white/10 space-y-1">
-              <div className="text-[10px] font-bold uppercase text-slate-400">Recent Runs</div>
-              <div className="flex flex-wrap gap-1">
-                {history.slice(0, 6).map((h) => (
-                  <span
-                    key={h.id}
-                    className={`px-2 py-0.5 rounded text-[10px] font-mono-num border ${
-                      h.status === "cashed_out"
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-500"
-                        : "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                    }`}
-                  >
-                    {h.mineCount}💣 {h.status === "cashed_out" ? `${h.multiplier.toFixed(2)}x` : "✕"}
-                  </span>
+                {mineOptions.map((m) => (
+                  <option key={m} value={m} className="bg-slate-900 text-white">
+                    Mines: {m} ({25 - m} 💎)
+                  </option>
                 ))}
-              </div>
+              </select>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-300 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
             </div>
-          )}
 
-          {!token && mode === "demo" && (
-            <button
-              onClick={() => onDemoBalanceUpdate(100000)}
-              className="w-full py-1.5 rounded border border-slate-300 dark:border-white/10 text-[11px] font-bold text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5"
-            >
-              Reset Demo (1,000 ETB)
-            </button>
-          )}
-        </div>
-
-        {/* Right 8 Cols: Custom Cave Image Stage + Multiplier Strip + 5x5 Gem Grid */}
-        <div className="lg:col-span-8 space-y-2.5">
-          {/* Multiplier Stepper Strip */}
-          <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar shadow-sm">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 shrink-0">
-              Ladder:
-            </span>
-            {upcomingSteps.map((st, idx) => (
-              <div
-                key={st.step}
-                className={`px-2.5 py-1 rounded border text-[11px] font-mono-num shrink-0 ${
-                  idx === 0
-                    ? "bg-emerald-500/15 border-emerald-400/50 text-emerald-400 font-black"
-                    : "bg-slate-50 dark:bg-[#07090F] border-slate-200 dark:border-white/10 text-slate-500 dark:text-slate-300 font-bold"
-                }`}
-              >
-                #{st.step}: <span className="text-[#F5B82E]">{st.mult.toFixed(2)}x</span>
-              </div>
-            ))}
+            <div className="shrink-0 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#F5B82E] to-amber-400 text-slate-950 font-black font-mono-num text-xs shadow-md">
+              {isActive && session?.canCashout
+                ? `${session.multiplier.toFixed(2)}x · Next ${nextDisplayMult.toFixed(2)}x`
+                : `Next: ${nextDisplayMult.toFixed(2)}x`}
+            </div>
           </div>
 
-          {/* 5x5 Vault Grid over /images/mines-bg.jpg */}
-          <div
-            className={`relative rounded-xl border-2 border-amber-500/35 overflow-hidden p-4 sm:p-5 shadow-2xl ${
-              boardShake ? "animate-mine-shake" : ""
-            }`}
-          >
-            <div
-              className="absolute inset-0 bg-cover bg-center"
-              style={{ backgroundImage: "url('/images/mines-bg.jpg')" }}
-            />
-            <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-[1px]" />
+          {/* Centered Compact 5x5 Vault Grid */}
+          <div className="grid grid-cols-5 gap-1.5 sm:gap-2 max-w-[340px] mx-auto">
+            {Array.from({ length: 25 }, (_, idx) => {
+              const isRevealed = session?.revealedTiles.includes(idx) ?? false;
+              const isMine = session?.minePositions?.includes(idx) ?? false;
+              const hitMine = isRevealed && isMine;
+              const isSettled = Boolean(session && session.status !== "active");
+              const isJustPicked = lastRevealedTile?.idx === idx;
 
-            <div className="relative z-10 grid grid-cols-5 gap-2 sm:gap-3 max-w-[400px] mx-auto">
-              {Array.from({ length: 25 }, (_, idx) => {
-                const isRevealed = session?.revealedTiles.includes(idx) ?? false;
-                const isMine = session?.minePositions?.includes(idx) ?? false;
-                const hitMine = isRevealed && isMine;
-                const isSettled = Boolean(session && session.status !== "active");
-                const isJustPicked = lastRevealedTile?.idx === idx;
+              return (
+                <button
+                  key={idx}
+                  disabled={!isActive || isRevealed || busy}
+                  onClick={() => handleReveal(idx)}
+                  className={`relative aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 backdrop-blur-sm ${
+                    hitMine
+                      ? "bg-gradient-to-br from-rose-500 to-rose-700 border-rose-200 scale-95 shadow-[0_0_24px_rgba(239,68,68,0.85)] animate-mine-shake"
+                      : isMine && isSettled
+                        ? "bg-rose-950/75 border-rose-500/50 opacity-90"
+                        : isRevealed
+                          ? "bg-gradient-to-br from-emerald-500/45 to-teal-900/65 border-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.5)] animate-gem-pop"
+                          : isSettled && !isMine
+                            ? "bg-emerald-950/45 border-emerald-400/25 opacity-60"
+                            : isActive
+                              ? "bg-slate-900/80 hover:bg-slate-800/90 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(245,184,46,0.28)] border-amber-400/35 hover:border-amber-300 cursor-pointer active:translate-y-0.5 active:scale-95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_0_rgba(7,11,20,0.9)]"
+                              : "bg-slate-950/70 border-white/15 opacity-80"
+                  }`}
+                >
+                  {isJustPicked && (
+                    <span
+                      key={lastRevealedTile.key}
+                      className="absolute -top-2.5 z-20 px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black font-mono-num shadow animate-float-badge"
+                    >
+                      {lastRevealedTile.mult.toFixed(2)}x
+                    </span>
+                  )}
 
-                return (
-                  <button
-                    key={idx}
-                    disabled={!isActive || isRevealed || busy}
-                    onClick={() => handleReveal(idx)}
-                    className={`relative aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 backdrop-blur-sm ${
-                      hitMine
-                        ? "bg-gradient-to-br from-rose-500 to-rose-700 border-rose-200 scale-95 shadow-[0_0_24px_rgba(239,68,68,0.85)] animate-mine-shake"
-                        : isMine && isSettled
-                          ? "bg-rose-950/75 border-rose-500/50 opacity-90"
-                          : isRevealed
-                            ? "bg-gradient-to-br from-emerald-500/45 to-teal-900/65 border-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.5)] animate-gem-pop"
-                            : isSettled && !isMine
-                              ? "bg-emerald-950/45 border-emerald-400/25 opacity-60"
-                              : isActive
-                                ? "bg-slate-900/80 hover:bg-slate-800/90 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(245,184,46,0.28)] border-amber-400/35 hover:border-amber-300 cursor-pointer active:translate-y-0.5 active:scale-95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_0_rgba(7,11,20,0.9)]"
-                                : "bg-slate-950/70 border-white/15 opacity-80"
-                    }`}
-                  >
-                    {isJustPicked && (
-                      <span
-                        key={lastRevealedTile.key}
-                        className="absolute -top-3 z-20 px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black font-mono-num shadow animate-float-badge"
-                      >
-                        {lastRevealedTile.mult.toFixed(2)}x
-                      </span>
-                    )}
-
-                    {isMine && isSettled ? (
-                      hitMine ? (
-                        <CachedLottie
-                          key={`bomb-hit-${session?.id}-${idx}`}
-                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
-                          loop={false}
-                          autoplay
-                          holdLastFrame
-                          renderer="canvas"
-                          className="w-full h-full"
-                        />
-                      ) : (
-                        <CachedLottie
-                          key={`bomb-reveal-${session?.id}-${idx}`}
-                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
-                          loop={false}
-                          autoplay={false}
-                          initialFrameOffset={44}
-                          renderer="canvas"
-                          className="w-full h-full opacity-85"
-                        />
-                      )
-                    ) : isRevealed ? (
+                  {isMine && isSettled ? (
+                    hitMine ? (
                       <CachedLottie
-                        key={`gem-${session?.id}-${idx}`}
-                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                        key={`bomb-hit-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
                         loop={false}
                         autoplay
                         holdLastFrame
                         renderer="canvas"
-                        className="w-full h-full drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]"
+                        className="w-full h-full"
                       />
-                    ) : isSettled ? (
+                    ) : (
                       <CachedLottie
-                        key={`gem-missed-${session?.id}-${idx}`}
-                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                        key={`bomb-reveal-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
                         loop={false}
                         autoplay={false}
                         initialFrameOffset={44}
                         renderer="canvas"
-                        className="w-full h-full opacity-55"
+                        className="w-full h-full opacity-85"
                       />
-                    ) : (
-                      <CachedLottie
-                        key={`chest-${idx}`}
-                        src={LOTTIE_ASSETS.MINES_CHEST_IDLE}
-                        loop
-                        autoplay
-                        initialFrameOffset="random"
-                        renderer="canvas"
-                        className="w-full h-full p-0.5"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+                    )
+                  ) : isRevealed ? (
+                    <CachedLottie
+                      key={`gem-${session?.id}-${idx}`}
+                      src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                      loop={false}
+                      autoplay
+                      holdLastFrame
+                      renderer="canvas"
+                      className="w-full h-full drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]"
+                    />
+                  ) : isSettled ? (
+                    <CachedLottie
+                      key={`gem-missed-${session?.id}-${idx}`}
+                      src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
+                      loop={false}
+                      autoplay={false}
+                      initialFrameOffset={44}
+                      renderer="canvas"
+                      className="w-full h-full opacity-55"
+                    />
+                  ) : (
+                    <CachedLottie
+                      key={`chest-${idx}`}
+                      src={LOTTIE_ASSETS.MINES_CHEST_IDLE}
+                      loop
+                      autoplay
+                      initialFrameOffset="random"
+                      renderer="canvas"
+                      className="w-full h-full p-0.5"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Mid-Bar: RANDOM Pill + Live Win Status */}
+          <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
+            <button
+              disabled={!isActive || busy}
+              onClick={handleRandomPick}
+              className="flex-1 py-1.5 px-3 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-sky-400/40 disabled:opacity-45 text-[11px] font-black uppercase tracking-wider text-sky-200 inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <Wand2 className="w-3.5 h-3.5 text-amber-300" />
+              Random
+            </button>
+
+            <div className="px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 text-[11px] font-mono-num font-bold text-slate-200 shrink-0">
+              {isActive && session
+                ? `${session.revealedTiles.length} 💎 · ${formatEtb(session.payoutPreview)}`
+                : session?.status === "cashed_out"
+                  ? `Won ${formatEtb(session.payoutAmount)}`
+                  : session?.status === "lost"
+                    ? "Hit a Mine"
+                    : `${25 - mineCount} 💎 Safe`}
+            </div>
+          </div>
+        </div>
+
+        {/* Play Area Bottom Controls Dock (Bet Dropdown + Stepper + Primary BET/CASHOUT Pill) */}
+        <div className="relative z-10 bg-slate-950/85 backdrop-blur-md border-t border-white/15 px-3 py-2.5">
+          <div className="flex items-center gap-2 max-w-[460px] mx-auto">
+            {/* Bet Amount Dropdown + -/+ Stepper */}
+            <div className="flex items-center gap-1 bg-slate-900/95 border border-sky-400/35 rounded-full pl-2.5 pr-1.5 py-1 shadow-inner">
+              <div className="flex flex-col leading-none">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                  Bet ETB
+                </span>
+                <div className="relative flex items-center">
+                  <select
+                    disabled={isActive}
+                    value={betAmount}
+                    onChange={(e) => setBetAmount(Number(e.target.value))}
+                    aria-label="Select bet amount in ETB"
+                    className="appearance-none bg-transparent text-xs font-mono-num font-black text-white pr-4 py-0.5 cursor-pointer focus:outline-none disabled:opacity-60"
+                  >
+                    {stakeOptions.map((amt) => (
+                      <option key={amt} value={amt} className="bg-slate-900 text-white">
+                        {(amt / 100).toFixed(0)} ETB
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-300 pointer-events-none absolute right-0" />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={isActive || betAmount <= minBet}
+                onClick={() => stepBet(-1)}
+                aria-label="Decrease bet"
+                className="w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-white/15 flex items-center justify-center text-slate-200 transition"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                disabled={isActive || betAmount >= maxBet}
+                onClick={() => stepBet(1)}
+                aria-label="Increase bet"
+                className="w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-white/15 flex items-center justify-center text-slate-200 transition"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
             </div>
 
-            {session && (
-              <div className="relative z-10 mt-4 pt-2 border-t border-white/15 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-200 bg-slate-950/55 px-2.5 py-1.5 rounded-lg">
-                <span className="inline-flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Seed: <code className="font-mono">{session.serverSeedHash.slice(0, 14)}…</code>
+            {/* Primary BET / CASH OUT Button */}
+            <div className="flex-1 min-w-0">
+              {isActive ? (
+                <button
+                  disabled={busy || !session?.canCashout}
+                  onClick={handleCashout}
+                  className="w-full py-2.5 px-3 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap truncate"
+                >
+                  <Coins className="w-4 h-4 shrink-0" />
+                  {session?.canCashout ? `CASH OUT ${formatEtb(session.payoutPreview)}` : "PICK A GEM"}
+                </button>
+              ) : (
+                <button
+                  disabled={busy}
+                  onClick={handleStart}
+                  className="w-full py-2.5 px-3 rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-emerald-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs sm:text-sm shadow-[0_4px_16px_rgba(34,197,94,0.35)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap truncate"
+                >
+                  {session ? <RotateCcw className="w-4 h-4 shrink-0" /> : <Sparkles className="w-4 h-4 shrink-0" />}
+                  {session ? `BET (${(betAmount / 100).toFixed(0)} ETB)` : `BET ${(betAmount / 100).toFixed(0)} ETB`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Compact Footer: Seed Hash, Recent Runs, Demo Reset */}
+          <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 max-w-[460px] mx-auto">
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3 text-emerald-400" />
+              {session ? (
+                <span>
+                  Seed <code className="font-mono text-slate-300">{session.serverSeedHash.slice(0, 12)}…</code>
                 </span>
-                {session.status !== "active" && (
-                  <span
-                    className={`font-black ${
-                      session.status === "cashed_out" ? "text-emerald-400" : "text-rose-400"
-                    }`}
-                  >
-                    {session.status === "cashed_out"
-                      ? `WON ${formatEtb(session.payoutAmount)} (${session.multiplier.toFixed(2)}x)`
-                      : "BOOM! HIT A MINE"}
-                  </span>
-                )}
-              </div>
-            )}
+              ) : (
+                <span>Provably Fair 5×5</span>
+              )}
+            </span>
+
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+              {history.slice(0, 4).map((h) => (
+                <span
+                  key={h.id}
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono-num border ${
+                    h.status === "cashed_out"
+                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
+                      : "bg-rose-500/10 border-rose-500/30 text-rose-400"
+                  }`}
+                >
+                  {h.mineCount}💣 {h.status === "cashed_out" ? `${h.multiplier.toFixed(2)}x` : "✕"}
+                </span>
+              ))}
+              {!token && mode === "demo" && (
+                <button
+                  onClick={() => onDemoBalanceUpdate(100000)}
+                  className="px-2 py-0.5 rounded border border-white/15 text-[9px] font-bold text-slate-300 hover:bg-white/10"
+                >
+                  Reset Demo
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
