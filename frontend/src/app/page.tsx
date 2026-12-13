@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift, ArrowUpDown, Dices, Music, VolumeX } from "lucide-react";
+import { Sparkles, Gamepad2, Wallet, User as UserIcon, X, Zap, Sun, Moon, ShieldCheck, Lock, ChevronDown, Gift, ArrowUpDown, Dices, Music, VolumeX, Menu } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, t, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
@@ -81,7 +81,9 @@ export default function DanabetHome() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [policyModal, setPolicyModal] = useState<"terms" | "privacy" | "responsible" | "fairness" | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [promoOpen, setPromoOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [phone, setPhone] = useState("");
@@ -173,6 +175,26 @@ export default function DanabetHome() {
   useEffect(() => {
     gameAudio.setScene(tab);
   }, [tab]);
+
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMoreOpen(false);
+        setMobileMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const toggleLocale = async () => {
     const next: Locale = locale === "en" ? "am" : "en";
@@ -309,326 +331,414 @@ export default function DanabetHome() {
 
   return (
     <div className="min-h-screen flex flex-col pb-24 md:pb-10">
-      {/* Luxury Gold & Glossy Obsidian Top Navbar (Fully Responsive) */}
-      <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-xl border-b border-amber-500/30 py-1.5 sm:py-2 px-2 sm:px-4 shadow-xl">
+      {/* Cinematic, Playful & Accessible Top Navigation Header */}
+      <header className="sticky top-0 z-40 px-2 sm:px-4 pt-2 pb-1.5 bg-gradient-to-b from-slate-950/90 via-slate-950/70 to-transparent backdrop-blur-md">
         <div className="max-w-7xl mx-auto">
-          {/* Single-Row Gold-Framed Glossy Black Bar */}
-          <div className="w-full flex items-stretch rounded-md border-2 border-[#F5B82E] bg-gradient-to-b from-[#2A2A2D] via-[#0B0B0D] to-[#1A1A1D] shadow-[0_4px_20px_rgba(245,184,46,0.22)]">
-            {/* Far-Left Winged Gold Emblem */}
-            <button
-              onClick={() => {
-                setMoreOpen(false);
-                setTab("bingo");
-              }}
-              className="px-2 sm:px-3 py-1.5 flex items-center gap-1 border-r border-white/10 hover:brightness-110 transition shrink-0"
-              title="Danabet Home"
-              aria-label="Danabet Home"
-            >
-              <WingedGoldCrest className="w-8 h-6 sm:w-10 sm:h-7 drop-shadow" />
-            </button>
+          <div className="relative rounded-2xl border border-[#F5B82E]/50 bg-gradient-to-r from-[#0B101E]/95 via-[#12182B]/95 to-[#0B101E]/95 shadow-[0_10px_35px_rgba(0,0,0,0.55),0_0_25px_rgba(245,184,46,0.14)] backdrop-blur-2xl">
+            {/* Subtle top gold light-beam accent */}
+            <div className="pointer-events-none absolute inset-x-8 top-0 h-[1.5px] bg-gradient-to-r from-transparent via-[#FFE082]/80 to-transparent" />
 
-            {/* Primary Divided Game & Feature Links (Tablet & Desktop md+) */}
-            <nav className="hidden md:flex flex-1 min-w-0 items-stretch divide-x divide-white/10">
+            {/* Top Primary Row */}
+            <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2">
+              {/* Brand Emblem: Floating Winged Crest + DANABET Wordmark */}
               <button
                 onClick={() => {
                   setMoreOpen(false);
+                  setMobileMenuOpen(false);
                   setTab("bingo");
                 }}
-                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "bingo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
-                }`}
+                className="group flex items-center gap-2 pr-2 py-0.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] shrink-0 transition"
+                title="Danabet Home"
+                aria-label="Danabet Home"
               >
-                <BingoBallNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>BINGO</span>
+                <div className="relative flex items-center justify-center">
+                  <div className="pointer-events-none absolute inset-0 rounded-full bg-amber-400/20 blur-md opacity-60 group-hover:opacity-100 group-hover:scale-125 transition duration-300" />
+                  <WingedGoldCrest className="relative w-8 h-6 sm:w-10 sm:h-7 animate-crest-float group-hover:scale-110 group-hover:-rotate-3 transition-transform duration-300 drop-shadow-[0_2px_8px_rgba(245,184,46,0.45)]" />
+                </div>
+                <div className="flex flex-col leading-none text-left">
+                  <span className="text-sm sm:text-base font-black tracking-[0.14em] uppercase bg-gradient-to-r from-[#FFF5C0] via-[#F5B82E] to-amber-400 bg-clip-text text-transparent">
+                    DANABET
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[8px] sm:text-[9px] font-bold uppercase tracking-widest text-emerald-400/90 mt-0.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                    <span>LIVE CASINO</span>
+                  </span>
+                </div>
               </button>
 
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("slot");
-                }}
-                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "slot" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
-                }`}
+              {/* Desktop / Tablet Animated Game Pill Dock (md+) */}
+              <nav
+                aria-label="Main game navigation"
+                className="hidden md:flex flex-1 min-w-0 items-center justify-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-xl p-1"
               >
-                <Slot777NavIcon className="w-5 h-4 lg:w-6 lg:h-5 shrink-0" />
-                <span>SLOTS</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("hilo");
-                }}
-                className={`px-2 lg:px-3 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "hilo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
-                }`}
-              >
-                <HiLoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>HI-LO</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("lucky50");
-                }}
-                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-emerald-300"
-                }`}
-              >
-                <Lucky50NavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>LUCKY 50</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("crash");
-                }}
-                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "crash" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
-                }`}
-              >
-                <CrashJetNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>CRASH</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("mines");
-                }}
-                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "mines" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-emerald-300"
-                }`}
-              >
-                <MinesBombNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>MINES</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setTab("keno");
-                }}
-                className={`px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase transition whitespace-nowrap ${
-                  tab === "keno" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white hover:bg-white/5 hover:text-amber-300"
-                }`}
-              >
-                <KenoGridNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span>KENO</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setMoreOpen(false);
-                  setPromoOpen(true);
-                }}
-                className="px-2 lg:px-2.5 py-1.5 flex items-center gap-1.5 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-amber-300 transition whitespace-nowrap"
-              >
-                <GiftPromoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0" />
-                <span className="hidden xl:inline">PROMOTIONS</span>
-                <span className="xl:hidden">PROMO</span>
-              </button>
-
-              <div className="relative flex items-stretch">
-                <button
-                  onClick={() => setMoreOpen((v) => !v)}
-                  className="px-2 lg:px-3 py-1.5 flex items-center gap-1 text-[11px] lg:text-xs font-black tracking-wide uppercase text-white hover:bg-white/5 hover:text-amber-300 transition whitespace-nowrap"
-                >
-                  <span>MORE</span>
-                  <ChevronDown className={`w-3.5 h-3.5 text-[#F5B82E] transition-transform ${moreOpen ? "rotate-180" : ""}`} />
-                </button>
-                {moreOpen && (
-                  <div className="absolute top-full left-0 mt-1.5 w-52 rounded-md bg-[#0E1016] border border-[#F5B82E]/50 shadow-2xl py-1.5 z-50 text-xs">
+                {(
+                  [
+                    {
+                      id: "bingo" as const,
+                      label: "BINGO",
+                      icon: <BingoBallNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:rotate-12" />,
+                      accent: "hover:text-rose-300",
+                    },
+                    {
+                      id: "slot" as const,
+                      label: "SLOTS",
+                      icon: <Slot777NavIcon className="w-5 h-4 lg:w-6 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:-rotate-6" />,
+                      accent: "hover:text-amber-300",
+                    },
+                    {
+                      id: "hilo" as const,
+                      label: "HI-LO",
+                      icon: <HiLoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:rotate-6" />,
+                      accent: "hover:text-sky-300",
+                    },
+                    {
+                      id: "lucky50" as const,
+                      label: "LUCKY 50",
+                      icon: <Lucky50NavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:-rotate-12" />,
+                      accent: "hover:text-emerald-300",
+                    },
+                    {
+                      id: "crash" as const,
+                      label: "CRASH",
+                      badge: "HOT",
+                      icon: <CrashJetNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:scale-115" />,
+                      accent: "hover:text-amber-300",
+                    },
+                    {
+                      id: "mines" as const,
+                      label: "MINES",
+                      icon: <MinesBombNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:rotate-12" />,
+                      accent: "hover:text-emerald-300",
+                    },
+                    {
+                      id: "keno" as const,
+                      label: "KENO",
+                      icon: <KenoGridNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:-rotate-6" />,
+                      accent: "hover:text-amber-300",
+                    },
+                  ] as Array<{
+                    id: Tab;
+                    label: string;
+                    icon: React.ReactNode;
+                    accent: string;
+                    badge?: string;
+                  }>
+                ).map((item) => {
+                  const isActive = tab === item.id;
+                  return (
                     <button
+                      key={item.id}
                       onClick={() => {
                         setMoreOpen(false);
-                        setPolicyModal("fairness");
+                        setTab(item.id);
                       }}
-                      className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold"
+                      aria-current={isActive ? "page" : undefined}
+                      className={`group relative px-2 lg:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-[10px] lg:text-[11px] font-black tracking-wide uppercase transition-all duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] active:scale-95 ${
+                        isActive
+                          ? "bg-gradient-to-b from-[#F5B82E]/25 via-amber-500/15 to-amber-500/5 text-[#FFE082] border border-[#F5B82E]/60 shadow-[0_0_16px_rgba(245,184,46,0.25)]"
+                          : `text-slate-200 border border-transparent hover:bg-white/[0.08] hover:border-white/15 hover:-translate-y-0.5 ${item.accent}`
+                      }`}
                     >
-                      Provably Fair Seed Check
+                      {item.icon}
+                      <span>{item.label}</span>
+                      {item.badge && (
+                        <span className="hidden xl:inline-flex px-1 py-0.2 rounded bg-rose-500/90 text-[8px] font-black text-white tracking-wider animate-pulse">
+                          {item.badge}
+                        </span>
+                      )}
+                      {isActive && (
+                        <span className="absolute inset-x-2 -bottom-[3px] h-[2.5px] rounded-full bg-gradient-to-r from-amber-300 via-[#F5B82E] to-emerald-400 shadow-[0_0_8px_rgba(245,184,46,0.9)]" />
+                      )}
                     </button>
-                    <button
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setPolicyModal("terms");
-                      }}
-                      className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold"
-                    >
-                      Terms &amp; Game Rules
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setPolicyModal("responsible");
-                      }}
-                      className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold"
-                    >
-                      Responsible Gaming (18+)
-                    </button>
-                    <button
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setTab("account");
-                      }}
-                      className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold"
-                    >
-                      Account &amp; KYC Settings
-                    </button>
-                  </div>
-                )}
-              </div>
-            </nav>
+                  );
+                })}
 
-            {/* Mobile Compact Icon Strip (< md) */}
-            <nav className="flex md:hidden flex-1 min-w-0 items-stretch divide-x divide-white/10">
-              <button
-                onClick={() => setTab("bingo")}
-                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "bingo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Bingo"
-              >
-                <BingoBallNavIcon className="w-5 h-5 shrink-0" />
-                <span className="sr-only">BINGO</span>
-              </button>
-              <button
-                onClick={() => setTab("slot")}
-                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "slot" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Slots"
-              >
-                <Slot777NavIcon className="w-6 h-5 shrink-0" />
-                <span className="sr-only">SLOTS</span>
-              </button>
-              <button
-                onClick={() => setTab("hilo")}
-                className={`flex-1 px-1.5 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "hilo" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Hi-Lo"
-              >
-                <HiLoNavIcon className="w-5 h-5 shrink-0" />
-                <span className="sr-only">HI-LO</span>
-              </button>
-              <button
-                onClick={() => setTab("lucky50")}
-                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "lucky50" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Lucky 50"
-              >
-                <Lucky50NavIcon className="w-4 h-4 shrink-0" />
-                <span className="sr-only">LUCKY 50</span>
-              </button>
-              <button
-                onClick={() => setTab("crash")}
-                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "crash" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Crash"
-              >
-                <CrashJetNavIcon className="w-4 h-4 shrink-0" />
-                <span className="sr-only">CRASH</span>
-              </button>
-              <button
-                onClick={() => setTab("mines")}
-                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "mines" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Mines"
-              >
-                <MinesBombNavIcon className="w-4 h-4 shrink-0" />
-                <span className="sr-only">MINES</span>
-              </button>
-              <button
-                onClick={() => setTab("keno")}
-                className={`flex-1 px-1 py-1.5 flex items-center justify-center gap-1 text-[10px] font-black uppercase transition ${
-                  tab === "keno" ? "bg-amber-400/20 text-[#F5B82E]" : "text-white"
-                }`}
-                title="Keno"
-              >
-                <KenoGridNavIcon className="w-4 h-4 shrink-0" />
-                <span className="sr-only">KENO</span>
-              </button>
-              <button
-                onClick={() => setPromoOpen(true)}
-                className="px-2 py-1.5 flex items-center justify-center text-white hover:text-amber-300 transition"
-                title="Promotions"
-                aria-label="Promotions"
-              >
-                <GiftPromoNavIcon className="w-4 h-4 shrink-0" />
-              </button>
-            </nav>
-
-            {/* Right Integrated Music + Gold [User Icon | Balance] & Green [Wallet+] Cluster */}
-            <div className="ml-auto flex items-stretch shrink-0">
-              <button
-                onClick={() => {
-                  const next = gameAudio.toggleMusic();
-                  safeSetStorage("danabet_music", next ? "on" : "off");
-                  setMusicOn(next);
-                }}
-                title={musicOn ? "Dynamic Music ON (Click to Mute)" : "Dynamic Music OFF (Click to Play)"}
-                aria-label="Toggle Dynamic Background Music"
-                className={`px-2 sm:px-2.5 py-1.5 flex items-center gap-1 border-l border-white/10 text-[10px] font-black uppercase tracking-wider transition ${
-                  musicOn ? "text-[#F5B82E] bg-amber-400/10 hover:bg-amber-400/20" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {musicOn ? <Music className="w-3.5 h-3.5 animate-pulse" /> : <VolumeX className="w-3.5 h-3.5" />}
-                <span className="hidden xl:inline">{musicOn ? "MUSIC" : "MUTED"}</span>
-              </button>
-
-              {/* Combined Gold Capsule: User Icon | Live Balance */}
-              <div className="flex items-stretch bg-gradient-to-b from-[#FFE680] via-[#F5B82E] to-[#C8820A] text-slate-950 border-l-2 border-amber-200/80 shadow-inner">
+                {/* Promotions Pill */}
                 <button
                   onClick={() => {
                     setMoreOpen(false);
-                    if (token && user) setTab("account");
-                    else setAuthModalOpen(true);
+                    setPromoOpen(true);
                   }}
-                  className="px-2.5 sm:px-3 py-1.5 flex items-center justify-center hover:brightness-105 transition"
-                  title={user ? `My Account (${user.phone})` : "My Account / Sign In"}
-                  aria-label="My Account"
+                  className="group relative px-2 lg:px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 text-[10px] lg:text-[11px] font-black tracking-wide uppercase text-amber-200 border border-amber-400/25 bg-amber-400/10 hover:bg-amber-400/20 hover:border-amber-300/60 hover:-translate-y-0.5 transition-all duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] active:scale-95"
                 >
-                  <UserIcon className="w-4 h-4 sm:w-[18px] sm:h-[18px] fill-slate-950 text-slate-950 shrink-0" />
+                  <GiftPromoNavIcon className="w-4 h-4 lg:w-5 lg:h-5 shrink-0 transition-transform duration-300 group-hover:scale-115 group-hover:-rotate-12" />
+                  <span className="hidden xl:inline">PROMOTIONS</span>
+                  <span className="xl:hidden">PROMO</span>
                 </button>
+
+                {/* More Dropdown */}
+                <div ref={moreMenuRef} className="relative">
+                  <button
+                    onClick={() => setMoreOpen((v) => !v)}
+                    aria-expanded={moreOpen}
+                    aria-haspopup="menu"
+                    className="group px-2 lg:px-2.5 py-1.5 rounded-lg flex items-center gap-1 text-[10px] lg:text-[11px] font-black tracking-wide uppercase text-slate-200 hover:bg-white/[0.08] hover:text-amber-300 transition-all duration-200 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E]"
+                  >
+                    <span>MORE</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 text-[#F5B82E] transition-transform duration-200 ${
+                        moreOpen ? "rotate-180" : "group-hover:translate-y-0.5"
+                      }`}
+                    />
+                  </button>
+                  {moreOpen && (
+                    <div
+                      role="menu"
+                      className="absolute top-full right-0 mt-2 w-56 rounded-xl bg-[#0D1322]/95 backdrop-blur-xl border border-[#F5B82E]/50 shadow-[0_18px_40px_rgba(0,0,0,0.75)] py-1.5 z-50 text-xs animate-tab-in"
+                    >
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setPolicyModal("fairness");
+                        }}
+                        className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold flex items-center gap-2 transition"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        Provably Fair Seed Check
+                      </button>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setPolicyModal("terms");
+                        }}
+                        className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold flex items-center gap-2 transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5 text-[#F5B82E]" />
+                        Terms &amp; Game Rules
+                      </button>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setPolicyModal("responsible");
+                        }}
+                        className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold flex items-center gap-2 transition"
+                      >
+                        <Lock className="w-3.5 h-3.5 text-sky-400" />
+                        Responsible Gaming (18+)
+                      </button>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setTab("account");
+                        }}
+                        className="w-full text-left px-3.5 py-2 text-slate-200 hover:bg-amber-400/15 hover:text-amber-300 font-bold flex items-center gap-2 transition"
+                      >
+                        <UserIcon className="w-3.5 h-3.5 text-violet-400" />
+                        Account &amp; KYC Settings
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </nav>
+
+              {/* Right Action Cluster: Animated Audio Equalizer + Shimmering Gold Balance + Emerald Deposit + Mobile Drawer */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                {/* Animated Equalizer Music Toggle */}
+                <button
+                  onClick={() => {
+                    const next = gameAudio.toggleMusic();
+                    safeSetStorage("danabet_music", next ? "on" : "off");
+                    setMusicOn(next);
+                  }}
+                  title={musicOn ? "Dynamic Music ON (Click to Mute)" : "Dynamic Music OFF (Click to Play)"}
+                  aria-label={musicOn ? "Mute background music" : "Play background music"}
+                  className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl border flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] ${
+                    musicOn
+                      ? "bg-amber-400/15 border-[#F5B82E]/50 text-[#F5B82E] hover:bg-amber-400/25"
+                      : "bg-white/[0.04] border-white/10 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  {musicOn ? (
+                    <span className="inline-flex items-end gap-[2px] h-3.5 w-3.5 justify-center" aria-hidden="true">
+                      <span className="w-[2.5px] h-3 rounded-full bg-[#F5B82E] animate-eq-1" />
+                      <span className="w-[2.5px] h-3.5 rounded-full bg-amber-300 animate-eq-2" />
+                      <span className="w-[2.5px] h-2.5 rounded-full bg-[#F5B82E] animate-eq-3" />
+                    </span>
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden xl:inline">{musicOn ? "MUSIC" : "MUTED"}</span>
+                </button>
+
+                {/* Shimmering Gold Account & Balance Pill */}
+                <div className="group relative overflow-hidden flex items-stretch rounded-xl bg-gradient-to-b from-[#FFE885] via-[#F5B82E] to-[#C8820A] text-slate-950 border border-amber-200/80 shadow-[0_4px_14px_rgba(245,184,46,0.3)]">
+                  <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-transparent via-white/55 to-transparent group-hover-shimmer -translate-x-24" />
+                  <button
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setMobileMenuOpen(false);
+                      if (token && user) setTab("account");
+                      else setAuthModalOpen(true);
+                    }}
+                    className="relative px-2 sm:px-2.5 py-1 flex items-center justify-center hover:bg-black/5 transition focus-visible:outline-none"
+                    title={user ? `My Account (${user.phone})` : "My Account / Sign In"}
+                    aria-label="My Account"
+                  >
+                    <UserIcon className="w-4 h-4 fill-slate-950 text-slate-950 shrink-0" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      setMoreOpen(false);
+                      setMobileMenuOpen(false);
+                      if (token && user) setTab("wallet");
+                      else setAuthModalOpen(true);
+                    }}
+                    className="relative px-2 sm:px-2.5 py-1 border-l border-slate-950/20 bg-black/5 hover:bg-black/10 flex flex-col justify-center items-end leading-none transition focus-visible:outline-none"
+                    title="Wallet Balance"
+                  >
+                    <span className="text-[7px] sm:text-[8px] font-black uppercase tracking-wider text-slate-900/75">
+                      {token && user ? "BAL" : "GUEST"}
+                    </span>
+                    <span className="text-[10px] sm:text-xs font-black font-mono-num text-slate-950 whitespace-nowrap">
+                      {token && user ? formatEtb(wallet?.spendable ?? 0) : "SIGN IN"}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Tactile Emerald Deposit Pill */}
                 <button
                   onClick={() => {
                     setMoreOpen(false);
+                    setMobileMenuOpen(false);
                     if (token && user) setTab("wallet");
                     else setAuthModalOpen(true);
                   }}
-                  className="px-2 sm:px-3 py-1.5 border-l border-slate-950/25 bg-black/10 hover:bg-black/15 flex flex-col justify-center items-end leading-none transition"
-                  title="Wallet Balance"
+                  title="Deposit ETB"
+                  aria-label="Deposit ETB"
+                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl flex items-center justify-center bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-700 hover:brightness-110 hover:shadow-[0_0_18px_rgba(16,185,129,0.55)] text-white border border-emerald-300/60 shadow-md transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 >
-                  <span className="text-[7px] sm:text-[8px] font-black uppercase tracking-wider text-slate-900/75">
-                    {token && user ? "BAL" : "GUEST"}
-                  </span>
-                  <span className="text-[10px] sm:text-xs font-black font-mono-num text-slate-950 whitespace-nowrap">
-                    {token && user ? formatEtb(wallet?.spendable ?? 0) : "SIGN IN"}
-                  </span>
+                  <WalletPlusDepositIcon className="w-5 h-4 sm:w-6 sm:h-5 shrink-0" />
+                </button>
+
+                {/* Mobile All-Games & Settings Drawer Toggle (< md) */}
+                <button
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  aria-expanded={mobileMenuOpen}
+                  aria-label={mobileMenuOpen ? "Close game menu" : "Open game menu"}
+                  className="md:hidden h-8 w-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-amber-300 flex items-center justify-center transition active:scale-95"
+                >
+                  {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
                 </button>
               </div>
+            </div>
 
-              {/* Glossy Green Deposit Button (Wallet + Symbol Icon) */}
+            {/* Mobile Playful Scrollable Game Pill Strip (< md) */}
+            <nav
+              aria-label="Mobile quick game switcher"
+              className="flex md:hidden items-center gap-1.5 px-2.5 pb-2 pt-0.5 overflow-x-auto no-scrollbar border-t border-white/[0.07]"
+            >
+              {(
+                [
+                  { id: "bingo" as const, label: "Bingo", icon: <BingoBallNavIcon className="w-4 h-4 shrink-0" /> },
+                  { id: "slot" as const, label: "Slots", icon: <Slot777NavIcon className="w-5 h-4 shrink-0" /> },
+                  { id: "crash" as const, label: "Crash", icon: <CrashJetNavIcon className="w-4 h-4 shrink-0" /> },
+                  { id: "mines" as const, label: "Mines", icon: <MinesBombNavIcon className="w-4 h-4 shrink-0" /> },
+                  { id: "keno" as const, label: "Keno", icon: <KenoGridNavIcon className="w-4 h-4 shrink-0" /> },
+                  { id: "hilo" as const, label: "Hi-Lo", icon: <HiLoNavIcon className="w-4 h-4 shrink-0" /> },
+                  { id: "lucky50" as const, label: "Lucky 50", icon: <Lucky50NavIcon className="w-4 h-4 shrink-0" /> },
+                ] as const
+              ).map((g) => {
+                const active = tab === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setTab(g.id);
+                    }}
+                    aria-current={active ? "page" : undefined}
+                    className={`shrink-0 px-2.5 py-1 rounded-full border text-[11px] font-black flex items-center gap-1.5 transition active:scale-95 ${
+                      active
+                        ? "bg-gradient-to-r from-[#F5B82E]/30 to-amber-400/15 border-[#F5B82E] text-[#FFE082] shadow-[0_0_12px_rgba(245,184,46,0.28)]"
+                        : "bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.08]"
+                    }`}
+                  >
+                    {g.icon}
+                    <span>{g.label}</span>
+                  </button>
+                );
+              })}
               <button
                 onClick={() => {
-                  setMoreOpen(false);
-                  if (token && user) setTab("wallet");
-                  else setAuthModalOpen(true);
+                  setMobileMenuOpen(false);
+                  setPromoOpen(true);
                 }}
-                title="Deposit ETB"
-                aria-label="Deposit ETB"
-                className="px-2.5 sm:px-3.5 py-1.5 flex items-center justify-center bg-gradient-to-b from-emerald-400 via-emerald-600 to-emerald-800 hover:brightness-110 text-white border-l-2 border-amber-300 rounded-r-[4px] shadow-inner transition active:scale-[0.98]"
+                className="shrink-0 px-2.5 py-1 rounded-full border border-amber-400/35 bg-amber-400/10 text-[11px] font-black text-amber-300 flex items-center gap-1 active:scale-95 transition"
               >
-                <WalletPlusDepositIcon className="w-6 h-5 sm:w-7 sm:h-5 shrink-0" />
+                <GiftPromoNavIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>Promo</span>
               </button>
-            </div>
+            </nav>
+
+            {/* Mobile Expanded Cinematic Drawer (< md) */}
+            {mobileMenuOpen && (
+              <div className="md:hidden border-t border-[#F5B82E]/25 bg-[#090E1B]/98 rounded-b-2xl p-3 space-y-3 animate-tab-in">
+                <div className="grid grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: "bingo" as const, label: "Bingo", icon: <BingoBallNavIcon className="w-6 h-6" /> },
+                      { id: "slot" as const, label: "Slots", icon: <Slot777NavIcon className="w-7 h-6" /> },
+                      { id: "crash" as const, label: "Crash", icon: <CrashJetNavIcon className="w-6 h-6" /> },
+                      { id: "mines" as const, label: "Mines", icon: <MinesBombNavIcon className="w-6 h-6" /> },
+                      { id: "keno" as const, label: "Keno", icon: <KenoGridNavIcon className="w-6 h-6" /> },
+                      { id: "hilo" as const, label: "Hi-Lo", icon: <HiLoNavIcon className="w-6 h-6" /> },
+                      { id: "lucky50" as const, label: "Lucky 50", icon: <Lucky50NavIcon className="w-6 h-6" /> },
+                      { id: "wallet" as const, label: "Wallet", icon: <WalletPlusDepositIcon className="w-6 h-5" /> },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setTab(item.id);
+                      }}
+                      className={`py-2 px-1 rounded-xl border flex flex-col items-center justify-center gap-1 text-[10px] font-black transition active:scale-95 ${
+                        tab === item.id
+                          ? "bg-[#F5B82E]/20 border-[#F5B82E] text-[#FFE082]"
+                          : "bg-white/[0.04] border-white/10 text-slate-200 hover:bg-white/[0.08]"
+                      }`}
+                    >
+                      {item.icon}
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-[11px] font-bold">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={toggleLocale}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/15 text-slate-200 flex items-center gap-1.5"
+                    >
+                      {locale === "en" ? <FlagUS className="w-4 h-3" /> : <FlagET className="w-4 h-3" />}
+                      <span>{locale === "en" ? "EN" : "አማ"}</span>
+                    </button>
+                    <button
+                      onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] border border-white/15 text-slate-200 flex items-center gap-1.5"
+                    >
+                      {theme === "dark" ? <Sun className="w-3.5 h-3.5 text-amber-300" /> : <Moon className="w-3.5 h-3.5 text-sky-300" />}
+                      <span>{theme === "dark" ? "Light" : "Dark"}</span>
+                    </button>
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setPolicyModal("fairness");
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 flex items-center gap-1"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Provably Fair
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </header>
