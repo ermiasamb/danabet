@@ -15,6 +15,8 @@ import {
   Trophy,
   History,
   Layers,
+  Gamepad2,
+  Wallet,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
@@ -1037,42 +1039,70 @@ export function CrashGame({
       <ConfettiCannon active={confetti} />
       <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
-      {/* Header: Room Tier Tabs + Dual Bet Toggle + Audio + Demo/Real Balance */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white mr-1">
-            <Plane className="w-4 h-4 text-[#F5B82E]" />
-            Addis Jet
-          </span>
-          {rooms.map((r) => (
-            <button
-              key={r.template.id}
-              onClick={() => setSelectedTplId(r.template.id)}
-              className={`px-2.5 py-1 rounded text-[11px] font-bold border transition ${
-                activeRoom?.template.id === r.template.id
-                  ? "bg-[#F5B82E] border-amber-300 text-slate-950 shadow-sm"
-                  : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:border-amber-400/60"
-              }`}
-            >
-              {r.template.name}
-              <span className="ml-1 opacity-75 font-mono-num">
-                ({(r.template.minBet / 100).toFixed(0)}–{(r.template.maxBet / 100).toFixed(0)})
-              </span>
-            </button>
-          ))}
+      {/* Compact 3-Zone Header: Left Rooms | Center Large Addis Jet Brand | Right Icon-Only Controls */}
+      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl px-2.5 py-2 grid grid-cols-1 lg:grid-cols-[1fr_auto_1fr] items-center gap-2 shadow-sm">
+        {/* Left: Unique-Shaped Room Selector Pills with Plane Icon + Title Above Range */}
+        <div className="flex flex-wrap items-center justify-center lg:justify-start gap-1.5 min-w-0">
+          {rooms.map((r, idx) => {
+            const isSelected = activeRoom?.template.id === r.template.id;
+            const iconColor = isSelected
+              ? "text-slate-950"
+              : idx === 0
+                ? "text-sky-400"
+                : idx === 2
+                  ? "text-purple-400"
+                  : "text-[#F5B82E]";
+            return (
+              <button
+                key={r.template.id}
+                onClick={() => setSelectedTplId(r.template.id)}
+                className={`px-2.5 py-1 rounded-tl-2xl rounded-br-2xl rounded-tr-md rounded-bl-md border transition flex items-center gap-1.5 text-left ${
+                  isSelected
+                    ? "bg-gradient-to-r from-[#F5B82E] to-amber-300 border-amber-200 text-slate-950 shadow-[0_2px_12px_rgba(245,184,46,0.35)]"
+                    : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:border-amber-400/60"
+                }`}
+              >
+                <Plane className={`w-3.5 h-3.5 shrink-0 ${iconColor}`} />
+                <div className="leading-tight">
+                  <div className="text-[10px] font-black tracking-tight whitespace-nowrap">
+                    {r.template.name.replace(/\s*Jet$/i, "")}
+                  </div>
+                  <div
+                    className={`text-[9px] font-mono-num font-bold ${
+                      isSelected ? "text-slate-900/80" : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    {(r.template.minBet / 100).toFixed(0)}–{(r.template.maxBet / 100).toFixed(0)} ETB
+                  </div>
+                </div>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Center: Larger Game Name & Plane Icon */}
+        <div className="flex items-center justify-center gap-2 px-2">
+          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#F5B82E]/25 to-amber-500/10 border border-[#F5B82E]/45 flex items-center justify-center shadow-inner">
+            <Plane className="w-5 h-5 text-[#F5B82E]" />
+          </span>
+          <span className="text-base sm:text-lg font-black uppercase tracking-widest text-slate-900 dark:text-white whitespace-nowrap">
+            Addis <span className="text-[#F5B82E]">Jet</span>
+          </span>
+        </div>
+
+        {/* Right: Compact Icon-Only Controls (Dual Bet, SFX, Music, Demo/Real) */}
+        <div className="flex items-center justify-center lg:justify-end gap-1.5">
           <button
             onClick={() => setDualMode((v) => !v)}
-            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 transition ${
+            title={dualMode ? "Dual Bet ON (Click for Single)" : "Dual Bet OFF (Click for Dual)"}
+            aria-label={dualMode ? "Disable Dual Bet" : "Enable Dual Bet"}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition ${
               dualMode
-                ? "bg-violet-500/20 border-violet-400/50 text-violet-300"
-                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-500 dark:text-slate-300"
+                ? "bg-violet-500/20 border-violet-400/60 text-violet-300 shadow-sm"
+                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-500 dark:text-slate-400 hover:text-white"
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
-            {dualMode ? "Dual Bet ON" : "Dual Bet"}
+            <Layers className="w-4 h-4" />
           </button>
 
           <button
@@ -1081,56 +1111,69 @@ export function CrashGame({
               setSfxOn(next);
               gameAudio.setSfxEnabled(next);
             }}
-            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
+            title={sfxOn ? "SFX On" : "SFX Muted"}
+            aria-label={sfxOn ? "Mute SFX" : "Unmute SFX"}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition ${
               sfxOn
-                ? "bg-amber-500/15 border-amber-400/40 text-amber-500"
+                ? "bg-amber-500/15 border-amber-400/50 text-amber-400"
                 : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
             }`}
           >
-            {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            SFX
+            {sfxOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
           </button>
 
           <button
             onClick={() => setMusicOn(gameAudio.toggleMusic())}
-            className={`px-2 py-1 rounded border text-[11px] font-bold inline-flex items-center gap-1 ${
+            title={musicOn ? "Music On" : "Music Muted"}
+            aria-label={musicOn ? "Mute Music" : "Unmute Music"}
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition ${
               musicOn
-                ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-400"
+                ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-400"
                 : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
             }`}
           >
-            <Music className="w-3.5 h-3.5" />
-            {musicOn ? "Music" : "Muted"}
+            <Music className="w-4 h-4" />
           </button>
 
-          <div className="flex bg-slate-100 dark:bg-[#07090F] p-0.5 rounded border border-slate-200 dark:border-white/10 text-[11px] font-bold">
+          <div className="flex items-center bg-slate-100 dark:bg-[#07090F] p-0.5 rounded-lg border border-slate-200 dark:border-white/10 gap-0.5">
             <button
               onClick={() => setMode("demo")}
-              className={`px-2.5 py-1 rounded transition ${
-                mode === "demo" ? "bg-[#F5B82E] text-slate-950" : "text-slate-600 dark:text-slate-400"
+              title={`Demo Mode (${formatEtb(demoBalance)})`}
+              aria-label={`Demo Mode (${formatEtb(demoBalance)})`}
+              className={`w-8 h-7 rounded-md flex items-center justify-center transition ${
+                mode === "demo"
+                  ? "bg-[#F5B82E] text-slate-950 shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-white"
               }`}
             >
-              Demo ({formatEtb(demoBalance)})
+              <Gamepad2 className="w-4 h-4" />
             </button>
             <button
               onClick={() => {
                 if (!token) onRequireAuth();
                 else setMode("real");
               }}
-              className={`px-2.5 py-1 rounded transition ${
-                mode === "real" ? "bg-emerald-500 text-slate-950" : "text-slate-600 dark:text-slate-400"
+              title={`Real Wallet (${formatEtb(walletSpendable)})`}
+              aria-label={`Real Wallet (${formatEtb(walletSpendable)})`}
+              className={`w-8 h-7 rounded-md flex items-center justify-center transition ${
+                mode === "real"
+                  ? "bg-emerald-500 text-slate-950 shadow-sm"
+                  : "text-slate-500 dark:text-slate-400 hover:text-white"
               }`}
             >
-              Real ({formatEtb(walletSpendable)})
+              <Wallet className="w-4 h-4" />
             </button>
+            <span className="px-1.5 text-[10px] font-mono-num font-black text-slate-700 dark:text-slate-200 whitespace-nowrap">
+              {formatEtb(mode === "demo" ? demoBalance : walletSpendable)}
+            </span>
           </div>
         </div>
       </div>
 
       {activeRoom && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          {/* Left 8 Cols: Multi-Stage Parallax Canvas + Betting Panel(s) */}
-          <div className="lg:col-span-8 space-y-2.5">
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_272px] xl:grid-cols-[minmax(0,1fr)_292px] gap-2.5">
+          {/* Expanded Gameplay Window + Betting Panel(s) */}
+          <div className="min-w-0 space-y-2.5">
             <div
               className={`relative rounded-xl border-2 ${
                 visualStatus === "crashed" ? "border-rose-500/70" : "border-amber-500/40"
@@ -1237,8 +1280,8 @@ export function CrashGame({
             </div>
           </div>
 
-          {/* Right 4 Cols: 3-Tab Drawer (Players | Rounds | Top) */}
-          <div className="lg:col-span-4 bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-3 space-y-2.5 shadow-sm flex flex-col">
+          {/* Narrowed Right Sidebar: 3-Tab Drawer (Players | Rounds | Top) */}
+          <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl p-2.5 space-y-2 shadow-sm flex flex-col min-w-0">
             {/* Drawer Tabs */}
             <div className="grid grid-cols-3 gap-1 bg-slate-100 dark:bg-[#07090F] p-1 rounded-lg border border-slate-200 dark:border-white/10 text-[11px] font-bold">
               <button
