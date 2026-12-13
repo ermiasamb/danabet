@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Gem,
   Coins,
@@ -13,6 +13,8 @@ import {
   ChevronDown,
   Minus,
   Plus,
+  Bomb,
+  Check,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
@@ -97,6 +99,12 @@ export function MinesGame({
   const [boardShake, setBoardShake] = useState(false);
   const [celebration, setCelebration] = useState<WinCelebrationState | null>(null);
 
+  // Fancy custom dropdown open states
+  const [minesMenuOpen, setMinesMenuOpen] = useState(false);
+  const [betMenuOpen, setBetMenuOpen] = useState(false);
+  const minesMenuRef = useRef<HTMLDivElement | null>(null);
+  const betMenuRef = useRef<HTMLDivElement | null>(null);
+
   const clearCelebration = useCallback(() => setCelebration(null), []);
 
   const loadState = useCallback(async () => {
@@ -130,17 +138,45 @@ export function MinesGame({
   const isActive = session?.status === "active";
 
   useEffect(() => {
-    if (!isActive) {
-      gameAudio.setIntensity("calm");
-    } else {
+    if (isActive) {
+      setMinesMenuOpen(false);
+      setBetMenuOpen(false);
       gameAudio.setIntensity((session?.revealedTiles.length ?? 0) >= 2 ? "climax" : "tension");
+    } else {
+      gameAudio.setIntensity("calm");
     }
   }, [isActive, session?.revealedTiles.length]);
+
+  // Close custom dropdowns on outside click or Escape
+  useEffect(() => {
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (minesMenuRef.current && !minesMenuRef.current.contains(target)) {
+        setMinesMenuOpen(false);
+      }
+      if (betMenuRef.current && !betMenuRef.current.contains(target)) {
+        setBetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMinesMenuOpen(false);
+        setBetMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const minBet = config?.minBetSantim ?? 500;
   const maxBet = config?.maxBetSantim ?? 100000;
   const minMines = config?.minMines ?? 1;
   const maxMines = config?.maxMines ?? 24;
+  const rtpBps = config?.targetRtpBps ?? 9650;
 
   const stakeOptions = useMemo(() => {
     const filtered = BASE_STAKE_CHIPS.filter((amt) => amt >= minBet && amt <= maxBet);
@@ -161,9 +197,8 @@ export function MinesGame({
 
   const nextDisplayMult = useMemo(() => {
     if (isActive && session) return session.nextMultiplier;
-    const rtpBps = config?.targetRtpBps ?? 9650;
     return previewStepMultiplier(1, mineCount, rtpBps);
-  }, [isActive, session, mineCount, config?.targetRtpBps]);
+  }, [isActive, session, mineCount, rtpBps]);
 
   const stepBet = (dir: -1 | 1) => {
     if (isActive) return;
@@ -186,6 +221,8 @@ export function MinesGame({
       onToast("Demo balance too low — sign in or reset demo credits", true);
       return;
     }
+    setMinesMenuOpen(false);
+    setBetMenuOpen(false);
     setBusy(true);
     setBoardShake(false);
     setLastRevealedTile(null);
@@ -300,327 +337,456 @@ export function MinesGame({
   const displayMines = isActive && session ? session.mineCount : mineCount;
 
   return (
-    <div className="max-w-[560px] mx-auto space-y-2.5">
+    <div className="relative rounded-2xl overflow-hidden border border-amber-400/30 shadow-2xl p-3 sm:p-5">
       <ConfettiCannon active={confetti} />
       <WinCelebrationOverlay celebration={celebration} onDone={clearCelebration} />
 
-      {/* Compact Single-Row Top Header */}
-      <div className="bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/[0.08] rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div className="flex items-center gap-2">
-          <Gem className="w-4 h-4 text-emerald-400" />
-          <span className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
-            Gem Mines
-          </span>
-          <span className="text-[10px] font-mono-num text-slate-500 dark:text-slate-400">
-            · RTP {((config?.targetRtpBps ?? 9650) / 100).toFixed(1)}%
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={() => {
-              const next = !sfxOn;
-              setSfxOn(next);
-              gameAudio.setSfxEnabled(next);
-            }}
-            aria-label={sfxOn ? "Mute sound effects" : "Enable sound effects"}
-            className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 ${
-              sfxOn
-                ? "bg-amber-500/15 border-amber-400/40 text-amber-500"
-                : "bg-slate-100 dark:bg-[#07090F] border-slate-300 dark:border-white/10 text-slate-400"
-            }`}
-          >
-            {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-          </button>
-
-          <div className="flex bg-slate-100 dark:bg-[#07090F] p-0.5 rounded-lg border border-slate-200 dark:border-white/10 text-[10px] font-bold">
-            <button
-              disabled={isActive}
-              onClick={() => setMode("demo")}
-              className={`px-2 py-1 rounded transition ${
-                mode === "demo" ? "bg-[#F5B82E] text-slate-950" : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              Demo ({formatEtb(demoBalance)})
-            </button>
-            <button
-              disabled={isActive}
-              onClick={() => {
-                if (!token) onRequireAuth();
-                else setMode("real");
-              }}
-              className={`px-2 py-1 rounded transition ${
-                mode === "real" ? "bg-emerald-500 text-slate-950" : "text-slate-600 dark:text-slate-400"
-              }`}
-            >
-              Real ({formatEtb(walletSpendable)})
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Narrowed Compact Play Area with Integrated Top Bar, 5x5 Grid, and Bottom Control Dock */}
+      {/* Vibrant Outer Body Wallpaper (/images/mines-bg.jpg) */}
       <div
-        className={`relative rounded-2xl border-2 border-amber-500/40 overflow-hidden shadow-2xl flex flex-col justify-between ${
-          boardShake ? "animate-mine-shake" : ""
-        }`}
-      >
-        <div
-          className="absolute inset-0 bg-cover bg-center"
-          style={{ backgroundImage: "url('/images/mines-bg.jpg')" }}
-        />
-        <div className="absolute inset-0 bg-slate-950/65 backdrop-blur-[1px]" />
+        className="absolute inset-0 bg-cover bg-center scale-105"
+        style={{ backgroundImage: "url('/images/mines-bg.jpg')" }}
+      />
+      <div className="absolute inset-0 bg-gradient-to-b from-[#07142C]/35 via-[#071226]/45 to-[#040914]/75" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,rgba(56,189,248,0.14),transparent_65%)]" />
 
-        <div className="relative z-10 p-3 sm:p-4 space-y-3">
-          {/* Top Bar inside Play Area: Mines/Gems Dropdown + Next Multiplier Pill */}
-          <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
-            <div className="relative flex-1">
-              <select
-                disabled={isActive}
-                value={displayMines}
-                onChange={(e) => setMineCount(Number(e.target.value))}
-                aria-label="Select number of mines and gems"
-                className="w-full appearance-none bg-slate-900/90 hover:bg-slate-800/95 border border-sky-400/40 text-white text-xs font-bold rounded-full pl-3 pr-7 py-1.5 cursor-pointer focus:outline-none focus:border-amber-400 disabled:opacity-70 disabled:cursor-not-allowed shadow-inner"
-              >
-                {mineOptions.map((m) => (
-                  <option key={m} value={m} className="bg-slate-900 text-white">
-                    Mines: {m} ({25 - m} 💎)
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-300 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2" />
-            </div>
-
-            <div className="shrink-0 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#F5B82E] to-amber-400 text-slate-950 font-black font-mono-num text-xs shadow-md">
-              {isActive && session?.canCashout
-                ? `${session.multiplier.toFixed(2)}x · Next ${nextDisplayMult.toFixed(2)}x`
-                : `Next: ${nextDisplayMult.toFixed(2)}x`}
-            </div>
+      {/* Centered Narrow Play Area */}
+      <div className="relative z-10 max-w-[520px] mx-auto space-y-2.5">
+        {/* Compact Top Header Bar */}
+        <div className="bg-slate-950/75 backdrop-blur-md border border-white/15 rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+          <div className="flex items-center gap-2">
+            <Gem className="w-4 h-4 text-emerald-400" />
+            <span className="text-xs font-black uppercase tracking-wider text-white">
+              Gem Mines
+            </span>
+            <span className="text-[10px] font-mono-num text-sky-200/80">
+              · RTP {(rtpBps / 100).toFixed(1)}%
+            </span>
           </div>
 
-          {/* Centered Compact 5x5 Vault Grid */}
-          <div className="grid grid-cols-5 gap-1.5 sm:gap-2 max-w-[340px] mx-auto">
-            {Array.from({ length: 25 }, (_, idx) => {
-              const isRevealed = session?.revealedTiles.includes(idx) ?? false;
-              const isMine = session?.minePositions?.includes(idx) ?? false;
-              const hitMine = isRevealed && isMine;
-              const isSettled = Boolean(session && session.status !== "active");
-              const isJustPicked = lastRevealedTile?.idx === idx;
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => {
+                const next = !sfxOn;
+                setSfxOn(next);
+                gameAudio.setSfxEnabled(next);
+              }}
+              aria-label={sfxOn ? "Mute sound effects" : "Enable sound effects"}
+              className={`px-2 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 ${
+                sfxOn
+                  ? "bg-amber-500/20 border-amber-400/50 text-amber-300"
+                  : "bg-slate-900/80 border-white/15 text-slate-400"
+              }`}
+            >
+              {sfxOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            </button>
 
-              return (
+            <div className="flex bg-slate-900/90 p-0.5 rounded-lg border border-white/15 text-[10px] font-bold">
+              <button
+                disabled={isActive}
+                onClick={() => setMode("demo")}
+                className={`px-2 py-1 rounded transition ${
+                  mode === "demo" ? "bg-[#F5B82E] text-slate-950" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                Demo ({formatEtb(demoBalance)})
+              </button>
+              <button
+                disabled={isActive}
+                onClick={() => {
+                  if (!token) onRequireAuth();
+                  else setMode("real");
+                }}
+                className={`px-2 py-1 rounded transition ${
+                  mode === "real" ? "bg-emerald-500 text-slate-950" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                Real ({formatEtb(walletSpendable)})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Frosted Sapphire-Emerald Play Card */}
+        <div
+          className={`relative rounded-2xl border border-sky-300/30 bg-gradient-to-b from-[#0C1D3D]/80 via-[#08132B]/85 to-[#060D1E]/92 backdrop-blur-md shadow-[0_20px_50px_rgba(0,0,0,0.6)] ${
+            boardShake ? "animate-mine-shake" : ""
+          }`}
+        >
+          <div className="p-3 sm:p-4 space-y-3">
+            {/* Top Bar inside Play Area: Fancy Mines/Gems Dropdown + Next Multiplier Pill */}
+            <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
+              <div ref={minesMenuRef} className="relative flex-1">
                 <button
-                  key={idx}
-                  disabled={!isActive || isRevealed || busy}
-                  onClick={() => handleReveal(idx)}
-                  className={`relative aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 backdrop-blur-sm ${
-                    hitMine
-                      ? "bg-gradient-to-br from-rose-500 to-rose-700 border-rose-200 scale-95 shadow-[0_0_24px_rgba(239,68,68,0.85)] animate-mine-shake"
-                      : isMine && isSettled
-                        ? "bg-rose-950/75 border-rose-500/50 opacity-90"
-                        : isRevealed
-                          ? "bg-gradient-to-br from-emerald-500/45 to-teal-900/65 border-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.5)] animate-gem-pop"
-                          : isSettled && !isMine
-                            ? "bg-emerald-950/45 border-emerald-400/25 opacity-60"
-                            : isActive
-                              ? "bg-slate-900/80 hover:bg-slate-800/90 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(245,184,46,0.28)] border-amber-400/35 hover:border-amber-300 cursor-pointer active:translate-y-0.5 active:scale-95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_0_rgba(7,11,20,0.9)]"
-                              : "bg-slate-950/70 border-white/15 opacity-80"
-                  }`}
+                  type="button"
+                  disabled={isActive}
+                  onClick={() => {
+                    setBetMenuOpen(false);
+                    setMinesMenuOpen((v) => !v);
+                  }}
+                  aria-haspopup="listbox"
+                  aria-expanded={minesMenuOpen}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-gradient-to-r from-slate-900/95 to-[#0F2347]/95 hover:from-slate-800 hover:to-[#132C58] border border-sky-400/45 text-white text-xs font-bold shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] transition disabled:opacity-65 disabled:cursor-not-allowed"
                 >
-                  {isJustPicked && (
-                    <span
-                      key={lastRevealedTile.key}
-                      className="absolute -top-2.5 z-20 px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black font-mono-num shadow animate-float-badge"
-                    >
-                      {lastRevealedTile.mult.toFixed(2)}x
+                  <span className="inline-flex items-center gap-1.5 truncate">
+                    <Bomb className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span>Mines: {displayMines}</span>
+                    <span className="text-[10px] text-emerald-300 font-mono-num">
+                      ({25 - displayMines} 💎)
                     </span>
-                  )}
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-sky-300 shrink-0 transition-transform duration-150 ${
+                      minesMenuOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
 
-                  {isMine && isSettled ? (
-                    hitMine ? (
+                {/* Fancy Mines/Gems Popover Grid */}
+                {minesMenuOpen && !isActive && (
+                  <div
+                    role="listbox"
+                    className="absolute left-0 top-full mt-1.5 w-[275px] z-30 rounded-2xl bg-[#09152E]/95 backdrop-blur-xl border border-sky-400/40 shadow-[0_18px_40px_rgba(0,0,0,0.75)] p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between px-1 text-[10px] font-black uppercase tracking-wider text-sky-200/80">
+                      <span>Select Mines & Safe Gems</span>
+                      <span className="text-amber-300">Max 24</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5 max-h-[210px] overflow-y-auto pr-0.5">
+                      {mineOptions.map((m) => {
+                        const selected = m === mineCount;
+                        const firstMult = previewStepMultiplier(1, m, rtpBps);
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              setMineCount(m);
+                              setMinesMenuOpen(false);
+                            }}
+                            className={`px-2 py-1.5 rounded-xl border text-center transition flex flex-col items-center justify-center ${
+                              selected
+                                ? "bg-gradient-to-b from-amber-400 to-[#F5B82E] border-amber-200 text-slate-950 shadow-md"
+                                : "bg-slate-900/85 hover:bg-sky-900/50 border-white/10 hover:border-sky-400/50 text-slate-100"
+                            }`}
+                          >
+                            <span className="text-xs font-black font-mono-num leading-tight">
+                              {m} 💣
+                            </span>
+                            <span
+                              className={`text-[9px] font-mono-num ${
+                                selected ? "text-slate-900 font-bold" : "text-emerald-300/90"
+                              }`}
+                            >
+                              {firstMult.toFixed(2)}x
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#F5B82E] to-amber-400 text-slate-950 font-black font-mono-num text-xs shadow-[0_4px_14px_rgba(245,184,46,0.35)]">
+                {isActive && session?.canCashout
+                  ? `${session.multiplier.toFixed(2)}x · Next ${nextDisplayMult.toFixed(2)}x`
+                  : `Next: ${nextDisplayMult.toFixed(2)}x`}
+              </div>
+            </div>
+
+            {/* Centered Compact 5x5 Vault Grid */}
+            <div className="grid grid-cols-5 gap-1.5 sm:gap-2 max-w-[340px] mx-auto">
+              {Array.from({ length: 25 }, (_, idx) => {
+                const isRevealed = session?.revealedTiles.includes(idx) ?? false;
+                const isMine = session?.minePositions?.includes(idx) ?? false;
+                const hitMine = isRevealed && isMine;
+                const isSettled = Boolean(session && session.status !== "active");
+                const isJustPicked = lastRevealedTile?.idx === idx;
+
+                return (
+                  <button
+                    key={idx}
+                    disabled={!isActive || isRevealed || busy}
+                    onClick={() => handleReveal(idx)}
+                    className={`relative aspect-square rounded-xl border-2 flex items-center justify-center transition-all duration-150 backdrop-blur-sm ${
+                      hitMine
+                        ? "bg-gradient-to-br from-rose-500 to-rose-700 border-rose-200 scale-95 shadow-[0_0_24px_rgba(239,68,68,0.85)] animate-mine-shake"
+                        : isMine && isSettled
+                          ? "bg-rose-950/75 border-rose-500/50 opacity-90"
+                          : isRevealed
+                            ? "bg-gradient-to-br from-emerald-500/45 to-teal-900/65 border-emerald-300 shadow-[0_0_20px_rgba(16,185,129,0.5)] animate-gem-pop"
+                            : isSettled && !isMine
+                              ? "bg-emerald-950/45 border-emerald-400/25 opacity-60"
+                              : isActive
+                                ? "bg-slate-900/80 hover:bg-slate-800/90 hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(245,184,46,0.28)] border-amber-400/40 hover:border-amber-300 cursor-pointer active:translate-y-0.5 active:scale-95 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_4px_0_rgba(7,11,20,0.9)]"
+                                : "bg-slate-950/65 border-sky-300/20 opacity-85"
+                    }`}
+                  >
+                    {isJustPicked && (
+                      <span
+                        key={lastRevealedTile.key}
+                        className="absolute -top-2.5 z-20 px-1.5 py-0.5 rounded bg-emerald-400 text-slate-950 text-[10px] font-black font-mono-num shadow animate-float-badge"
+                      >
+                        {lastRevealedTile.mult.toFixed(2)}x
+                      </span>
+                    )}
+
+                    {isMine && isSettled ? (
+                      hitMine ? (
+                        <CachedLottie
+                          key={`bomb-hit-${session?.id}-${idx}`}
+                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                          loop={false}
+                          autoplay
+                          holdLastFrame
+                          renderer="canvas"
+                          className="w-full h-full"
+                        />
+                      ) : (
+                        <CachedLottie
+                          key={`bomb-reveal-${session?.id}-${idx}`}
+                          src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                          loop={false}
+                          autoplay={false}
+                          initialFrameOffset={44}
+                          renderer="canvas"
+                          className="w-full h-full opacity-85"
+                        />
+                      )
+                    ) : isRevealed ? (
                       <CachedLottie
-                        key={`bomb-hit-${session?.id}-${idx}`}
-                        src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                        key={`gem-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
                         loop={false}
                         autoplay
                         holdLastFrame
                         renderer="canvas"
-                        className="w-full h-full"
+                        className="w-full h-full drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]"
                       />
-                    ) : (
+                    ) : isSettled ? (
                       <CachedLottie
-                        key={`bomb-reveal-${session?.id}-${idx}`}
-                        src={LOTTIE_ASSETS.MINES_BOMB_LOSE}
+                        key={`gem-missed-${session?.id}-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
                         loop={false}
                         autoplay={false}
                         initialFrameOffset={44}
                         renderer="canvas"
-                        className="w-full h-full opacity-85"
+                        className="w-full h-full opacity-55"
                       />
-                    )
-                  ) : isRevealed ? (
-                    <CachedLottie
-                      key={`gem-${session?.id}-${idx}`}
-                      src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
-                      loop={false}
-                      autoplay
-                      holdLastFrame
-                      renderer="canvas"
-                      className="w-full h-full drop-shadow-[0_0_10px_rgba(52,211,153,0.75)]"
-                    />
-                  ) : isSettled ? (
-                    <CachedLottie
-                      key={`gem-missed-${session?.id}-${idx}`}
-                      src={LOTTIE_ASSETS.MINES_DIAMOND_WIN}
-                      loop={false}
-                      autoplay={false}
-                      initialFrameOffset={44}
-                      renderer="canvas"
-                      className="w-full h-full opacity-55"
-                    />
-                  ) : (
-                    <CachedLottie
-                      key={`chest-${idx}`}
-                      src={LOTTIE_ASSETS.MINES_CHEST_IDLE}
-                      loop
-                      autoplay
-                      initialFrameOffset="random"
-                      renderer="canvas"
-                      className="w-full h-full p-0.5"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                    ) : (
+                      <CachedLottie
+                        key={`chest-${idx}`}
+                        src={LOTTIE_ASSETS.MINES_CHEST_IDLE}
+                        loop
+                        autoplay
+                        initialFrameOffset="random"
+                        renderer="canvas"
+                        className="w-full h-full p-0.5"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-          {/* Mid-Bar: RANDOM Pill + Live Win Status */}
-          <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
-            <button
-              disabled={!isActive || busy}
-              onClick={handleRandomPick}
-              className="flex-1 py-1.5 px-3 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-sky-400/40 disabled:opacity-45 text-[11px] font-black uppercase tracking-wider text-sky-200 inline-flex items-center justify-center gap-1.5 transition"
-            >
-              <Wand2 className="w-3.5 h-3.5 text-amber-300" />
-              Random
-            </button>
+            {/* Mid-Bar: RANDOM Pill + Live Win Status */}
+            <div className="flex items-center justify-between gap-2 max-w-[340px] mx-auto">
+              <button
+                disabled={!isActive || busy}
+                onClick={handleRandomPick}
+                className="flex-1 py-1.5 px-3 rounded-full bg-slate-900/90 hover:bg-slate-800 border border-sky-400/40 disabled:opacity-45 text-[11px] font-black uppercase tracking-wider text-sky-200 inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-amber-300" />
+                Random
+              </button>
 
-            <div className="px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 text-[11px] font-mono-num font-bold text-slate-200 shrink-0">
-              {isActive && session
-                ? `${session.revealedTiles.length} 💎 · ${formatEtb(session.payoutPreview)}`
-                : session?.status === "cashed_out"
-                  ? `Won ${formatEtb(session.payoutAmount)}`
-                  : session?.status === "lost"
-                    ? "Hit a Mine"
-                    : `${25 - mineCount} 💎 Safe`}
+              <div className="px-3 py-1.5 rounded-full bg-slate-950/80 border border-white/15 text-[11px] font-mono-num font-bold text-slate-200 shrink-0">
+                {isActive && session
+                  ? `${session.revealedTiles.length} 💎 · ${formatEtb(session.payoutPreview)}`
+                  : session?.status === "cashed_out"
+                    ? `Won ${formatEtb(session.payoutAmount)}`
+                    : session?.status === "lost"
+                      ? "Hit a Mine"
+                      : `${25 - mineCount} 💎 Safe`}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Play Area Bottom Controls Dock (Bet Dropdown + Stepper + Primary BET/CASHOUT Pill) */}
-        <div className="relative z-10 bg-slate-950/85 backdrop-blur-md border-t border-white/15 px-3 py-2.5">
-          <div className="flex items-center gap-2 max-w-[460px] mx-auto">
-            {/* Bet Amount Dropdown + -/+ Stepper */}
-            <div className="flex items-center gap-1 bg-slate-900/95 border border-sky-400/35 rounded-full pl-2.5 pr-1.5 py-1 shadow-inner">
-              <div className="flex flex-col leading-none">
-                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-400">
-                  Bet ETB
-                </span>
-                <div className="relative flex items-center">
-                  <select
+          {/* Play Area Bottom Controls Dock: Expanded Bet Amount Selector + Compact Bet Button */}
+          <div className="bg-slate-950/85 border-t border-sky-300/20 rounded-b-2xl px-3 py-2.5">
+            <div className="flex items-center gap-2 max-w-[480px] mx-auto">
+              {/* Expanded Fancy Bet Amount Dropdown + Stepper */}
+              <div ref={betMenuRef} className="relative flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-1.5 bg-gradient-to-r from-[#0B1B38] to-[#0F264D] border border-sky-400/45 rounded-full pl-3 pr-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
+                  <button
+                    type="button"
                     disabled={isActive}
-                    value={betAmount}
-                    onChange={(e) => setBetAmount(Number(e.target.value))}
-                    aria-label="Select bet amount in ETB"
-                    className="appearance-none bg-transparent text-xs font-mono-num font-black text-white pr-4 py-0.5 cursor-pointer focus:outline-none disabled:opacity-60"
+                    onClick={() => {
+                      setMinesMenuOpen(false);
+                      setBetMenuOpen((v) => !v);
+                    }}
+                    aria-haspopup="listbox"
+                    aria-expanded={betMenuOpen}
+                    className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left py-0.5 cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed"
                   >
-                    {stakeOptions.map((amt) => (
-                      <option key={amt} value={amt} className="bg-slate-900 text-white">
-                        {(amt / 100).toFixed(0)} ETB
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-3 h-3 text-slate-300 pointer-events-none absolute right-0" />
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="w-6 h-6 rounded-full bg-amber-400/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                        <Coins className="w-3.5 h-3.5 text-[#F5B82E]" />
+                      </span>
+                      <div className="min-w-0 leading-tight">
+                        <span className="block text-[9px] font-bold uppercase tracking-wider text-sky-200/75">
+                          Bet Amount
+                        </span>
+                        <span className="block text-xs sm:text-sm font-mono-num font-black text-white truncate">
+                          {formatEtb(betAmount)}
+                        </span>
+                      </div>
+                    </div>
+                    <ChevronDown
+                      className={`w-4 h-4 text-sky-300 shrink-0 transition-transform duration-150 ${
+                        betMenuOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0 pl-1 border-l border-white/10">
+                    <button
+                      type="button"
+                      disabled={isActive || betAmount <= minBet}
+                      onClick={() => stepBet(-1)}
+                      aria-label="Decrease bet"
+                      className="w-7 h-7 rounded-full bg-slate-900/90 hover:bg-sky-800/80 disabled:opacity-40 border border-sky-300/30 flex items-center justify-center text-white transition"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isActive || betAmount >= maxBet}
+                      onClick={() => stepBet(1)}
+                      aria-label="Increase bet"
+                      className="w-7 h-7 rounded-full bg-slate-900/90 hover:bg-sky-800/80 disabled:opacity-40 border border-sky-300/30 flex items-center justify-center text-white transition"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
+
+                {/* Fancy Upward Bet Selector Popover */}
+                {betMenuOpen && !isActive && (
+                  <div
+                    role="listbox"
+                    className="absolute left-0 bottom-full mb-2 w-full min-w-[260px] z-30 rounded-2xl bg-[#09152E]/95 backdrop-blur-xl border border-sky-400/45 shadow-[0_18px_44px_rgba(0,0,0,0.8)] p-2.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between px-1 text-[10px] font-black uppercase tracking-wider text-sky-200/80">
+                      <span>Select Stake (ETB)</span>
+                      <span className="text-amber-300">
+                        {(minBet / 100).toFixed(0)}–{(maxBet / 100).toFixed(0)} ETB
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {stakeOptions.map((amt) => {
+                        const selected = amt === betAmount;
+                        return (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => {
+                              setBetAmount(amt);
+                              setBetMenuOpen(false);
+                            }}
+                            className={`px-2 py-2 rounded-xl border text-xs font-mono-num font-black transition flex items-center justify-center gap-1 ${
+                              selected
+                                ? "bg-gradient-to-b from-amber-400 to-[#F5B82E] border-amber-200 text-slate-950 shadow-md"
+                                : "bg-slate-900/85 hover:bg-sky-900/50 border-white/10 hover:border-sky-400/50 text-white"
+                            }`}
+                          >
+                            {(amt / 100).toFixed(0)}
+                            {selected && <Check className="w-3 h-3" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBetAmount(Math.max(minBet, Math.floor(betAmount / 2 / 100) * 100))
+                        }
+                        className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/15 text-[11px] font-bold text-sky-200"
+                      >
+                        1/2 Half
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBetAmount(Math.min(maxBet, betAmount * 2))}
+                        className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-white/15 text-[11px] font-bold text-amber-300"
+                      >
+                        2x Double
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <button
-                type="button"
-                disabled={isActive || betAmount <= minBet}
-                onClick={() => stepBet(-1)}
-                aria-label="Decrease bet"
-                className="w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-white/15 flex items-center justify-center text-slate-200 transition"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <button
-                type="button"
-                disabled={isActive || betAmount >= maxBet}
-                onClick={() => stepBet(1)}
-                aria-label="Increase bet"
-                className="w-6 h-6 rounded-full bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-white/15 flex items-center justify-center text-slate-200 transition"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
+              {/* Compact Primary BET / CASH OUT Button */}
+              <div className="shrink-0">
+                {isActive ? (
+                  <button
+                    disabled={busy || !session?.canCashout}
+                    onClick={handleCashout}
+                    className="py-2.5 px-4 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap"
+                  >
+                    <Coins className="w-3.5 h-3.5 shrink-0" />
+                    {session?.canCashout ? `CASH ${formatEtb(session.payoutPreview)}` : "PICK GEM"}
+                  </button>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={handleStart}
+                    className="min-w-[116px] py-2.5 px-4 rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-emerald-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs shadow-[0_4px_16px_rgba(34,197,94,0.35)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap"
+                  >
+                    {session ? <RotateCcw className="w-3.5 h-3.5 shrink-0" /> : <Sparkles className="w-3.5 h-3.5 shrink-0" />}
+                    BET
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Primary BET / CASH OUT Button */}
-            <div className="flex-1 min-w-0">
-              {isActive ? (
-                <button
-                  disabled={busy || !session?.canCashout}
-                  onClick={handleCashout}
-                  className="w-full py-2.5 px-3 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs sm:text-sm shadow-[0_0_20px_rgba(16,185,129,0.45)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap truncate"
-                >
-                  <Coins className="w-4 h-4 shrink-0" />
-                  {session?.canCashout ? `CASH OUT ${formatEtb(session.payoutPreview)}` : "PICK A GEM"}
-                </button>
-              ) : (
-                <button
-                  disabled={busy}
-                  onClick={handleStart}
-                  className="w-full py-2.5 px-3 rounded-full bg-gradient-to-r from-emerald-500 via-lime-400 to-emerald-400 hover:brightness-105 disabled:opacity-50 text-slate-950 font-black text-xs sm:text-sm shadow-[0_4px_16px_rgba(34,197,94,0.35)] transition flex items-center justify-center gap-1.5 active:scale-[0.98] whitespace-nowrap truncate"
-                >
-                  {session ? <RotateCcw className="w-4 h-4 shrink-0" /> : <Sparkles className="w-4 h-4 shrink-0" />}
-                  {session ? `BET (${(betAmount / 100).toFixed(0)} ETB)` : `BET ${(betAmount / 100).toFixed(0)} ETB`}
-                </button>
-              )}
-            </div>
-          </div>
+            {/* Compact Footer: Seed Hash, Recent Runs, Demo Reset */}
+            <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 max-w-[480px] mx-auto">
+              <span className="inline-flex items-center gap-1">
+                <ShieldCheck className="w-3 h-3 text-emerald-400" />
+                {session ? (
+                  <span>
+                    Seed <code className="font-mono text-slate-300">{session.serverSeedHash.slice(0, 12)}…</code>
+                  </span>
+                ) : (
+                  <span>Provably Fair 5×5</span>
+                )}
+              </span>
 
-          {/* Compact Footer: Seed Hash, Recent Runs, Demo Reset */}
-          <div className="mt-2 pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400 max-w-[460px] mx-auto">
-            <span className="inline-flex items-center gap-1">
-              <ShieldCheck className="w-3 h-3 text-emerald-400" />
-              {session ? (
-                <span>
-                  Seed <code className="font-mono text-slate-300">{session.serverSeedHash.slice(0, 12)}…</code>
-                </span>
-              ) : (
-                <span>Provably Fair 5×5</span>
-              )}
-            </span>
-
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {history.slice(0, 4).map((h) => (
-                <span
-                  key={h.id}
-                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono-num border ${
-                    h.status === "cashed_out"
-                      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
-                      : "bg-rose-500/10 border-rose-500/30 text-rose-400"
-                  }`}
-                >
-                  {h.mineCount}💣 {h.status === "cashed_out" ? `${h.multiplier.toFixed(2)}x` : "✕"}
-                </span>
-              ))}
-              {!token && mode === "demo" && (
-                <button
-                  onClick={() => onDemoBalanceUpdate(100000)}
-                  className="px-2 py-0.5 rounded border border-white/15 text-[9px] font-bold text-slate-300 hover:bg-white/10"
-                >
-                  Reset Demo
-                </button>
-              )}
+              <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {history.slice(0, 4).map((h) => (
+                  <span
+                    key={h.id}
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono-num border ${
+                      h.status === "cashed_out"
+                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-400"
+                        : "bg-rose-500/10 border-rose-500/30 text-rose-400"
+                    }`}
+                  >
+                    {h.mineCount}💣 {h.status === "cashed_out" ? `${h.multiplier.toFixed(2)}x` : "✕"}
+                  </span>
+                ))}
+                {!token && mode === "demo" && (
+                  <button
+                    onClick={() => onDemoBalanceUpdate(100000)}
+                    className="px-2 py-0.5 rounded border border-white/15 text-[9px] font-bold text-slate-300 hover:bg-white/10"
+                  >
+                    Reset Demo
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>
