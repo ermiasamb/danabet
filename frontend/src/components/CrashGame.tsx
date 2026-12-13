@@ -164,6 +164,55 @@ function buildSimulatedFeed(roundId: string, minBet: number, maxBet: number, win
   });
 }
 
+function buildFakeTopWins(filter: "top_wins" | "top_x" | "daily"): LeaderboardItem[] {
+  const roomNames = ["Addis Express Jet", "Abyssinia Classic Jet", "VIP Sky High Jet"];
+  const dailyOffset = filter === "daily" ? 0 : filter === "top_x" ? 1 : 2;
+  const presets: Array<{ label: string; betEtb: number; mult: number; roomIdx: number }> = [
+    { label: "D***8", betEtb: 480, mult: 96.42, roomIdx: 2 },
+    { label: "A***4", betEtb: 420, mult: 88.15, roomIdx: 1 },
+    { label: "M***1", betEtb: 500, mult: 74.60, roomIdx: 2 },
+    { label: "T***9", betEtb: 350, mult: 98.84, roomIdx: 1 },
+    { label: "S***3", betEtb: 290, mult: 91.25, roomIdx: 0 },
+    { label: "K***7", betEtb: 450, mult: 63.40, roomIdx: 2 },
+    { label: "E***2", betEtb: 250, mult: 84.90, roomIdx: 1 },
+    { label: "B***6", betEtb: 320, mult: 79.12, roomIdx: 0 },
+    { label: "Y***0", betEtb: 180, mult: 99.50, roomIdx: 2 },
+    { label: "H***5", betEtb: 390, mult: 58.75, roomIdx: 1 },
+    { label: "N***8", betEtb: 140, mult: 94.18, roomIdx: 0 },
+    { label: "R***4", betEtb: 220, mult: 67.33, roomIdx: 1 },
+    { label: "G***1", betEtb: 110, mult: 82.64, roomIdx: 2 },
+    { label: "L***6", betEtb: 75, mult: 95.10, roomIdx: 0 },
+    { label: "F***3", betEtb: 45, mult: 54.80, roomIdx: 0 },
+  ];
+
+  const mapped = presets.map((p, i) => {
+    // Keep strictly within 30–500 ETB and 50.00x–100.00x across filter views
+    const shiftedBet = Math.min(500, Math.max(30, p.betEtb - dailyOffset * ((i % 3) * 15)));
+    const shiftedMult = Number(
+      Math.min(100, Math.max(50, p.mult - (filter === "daily" ? (i % 4) * 1.1 : 0))).toFixed(2),
+    );
+    const betAmount = shiftedBet * 100;
+    const payoutAmount = Math.floor((betAmount * Math.round(shiftedMult * 100)) / 100);
+    return {
+      id: `fake-top-${filter}-${i}`,
+      playerLabel: p.label,
+      mode: "real" as const,
+      roomName: roomNames[(p.roomIdx + dailyOffset) % roomNames.length],
+      betAmount,
+      cashoutMultiplier: shiftedMult,
+      payoutAmount,
+      crashPoint: Number(Math.min(120, shiftedMult + 3.4).toFixed(2)),
+      settledAt: new Date(Date.now() - (i + 1) * 18 * 60 * 1000).toISOString(),
+    };
+  });
+
+  return mapped.sort((a, b) =>
+    filter === "top_x"
+      ? b.cashoutMultiplier - a.cashoutMultiplier || b.payoutAmount - a.payoutAmount
+      : b.payoutAmount - a.payoutAmount || b.cashoutMultiplier - a.cashoutMultiplier,
+  );
+}
+
 function makeDefaultSlot(amount = 2000): BetSlotState {
   return {
     amount,
@@ -232,7 +281,7 @@ export function CrashGame({
   demoBalanceRef.current = demoBalance;
   const selectedTplIdRef = useRef<string | null>(null);
   selectedTplIdRef.current = selectedTplId;
-  const craftVariantRef = useRef<AircraftVariant>("boeing");
+  const craftVariantRef = useRef<AircraftVariant>("ethiopian_airliner");
 
   const serverMultRef = useRef<number>(1.0);
   const displayMultRef = useRef<number>(1.0);
@@ -307,15 +356,27 @@ export function CrashGame({
     [rooms, selectedTplId],
   );
 
-  // Map room tier to distinct aircraft size, color & silhouette
+  // Map room tier to distinct 3D aircraft design (equal size across all rooms)
   const activeCraftVariant: AircraftVariant = useMemo(() => {
-    if (!activeRoom) return "boeing";
+    if (!activeRoom) return "ethiopian_airliner";
     const name = activeRoom.template.name.toLowerCase();
     if (name.includes("vip") || activeRoom.template.minBet >= 15000) return "spaceship";
-    if (name.includes("express") || activeRoom.template.minBet <= 1500) return "small_jet";
-    return "boeing";
+    if (name.includes("express") || activeRoom.template.minBet <= 1500) return "fighter_jet";
+    return "ethiopian_airliner";
   }, [activeRoom]);
   craftVariantRef.current = activeCraftVariant;
+
+  const displayedTopWins = useMemo(() => {
+    const fakeWins = buildFakeTopWins(topFilter);
+    const merged = [...leaderboard, ...fakeWins];
+    return merged
+      .sort((a, b) =>
+        topFilter === "top_x"
+          ? b.cashoutMultiplier - a.cashoutMultiplier || b.payoutAmount - a.payoutAmount
+          : b.payoutAmount - a.payoutAmount || b.cashoutMultiplier - a.cashoutMultiplier,
+      )
+      .slice(0, 20);
+  }, [leaderboard, topFilter]);
 
   // Sync simulated live feed per round ID
   useEffect(() => {
@@ -1332,35 +1393,31 @@ export function CrashGame({
                 </div>
 
                 <div className="flex-1 max-h-[370px] overflow-y-auto divide-y divide-slate-100 dark:divide-white/5 text-[11px]">
-                  {leaderboard.length === 0 ? (
-                    <div className="py-10 text-center text-slate-400">
-                      Cash out a winning flight to claim #1!
-                    </div>
-                  ) : (
-                    leaderboard.map((item, idx) => (
-                      <div key={item.id} className="py-2 px-1 flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-5 h-5 rounded-full bg-amber-500/20 text-[#F5B82E] font-black text-[10px] flex items-center justify-center shrink-0">
-                            {idx + 1}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="font-bold text-slate-900 dark:text-white truncate">
-                              {item.playerLabel}
-                            </div>
-                            <div className="text-[10px] text-slate-500 truncate">{item.roomName}</div>
+                  {displayedTopWins.map((item, idx) => (
+                    <div key={item.id} className="py-2 px-1 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="w-5 h-5 rounded-full bg-amber-500/20 text-[#F5B82E] font-black text-[10px] flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 dark:text-white truncate">
+                            {item.playerLabel}
                           </div>
-                        </div>
-                        <div className="text-right font-mono-num shrink-0">
-                          <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-black text-[10px]">
-                            {item.cashoutMultiplier.toFixed(2)}x
-                          </span>
-                          <div className="font-bold text-[#F5B82E] text-[10px]">
-                            {formatEtb(item.payoutAmount)}
+                          <div className="text-[10px] text-slate-500 truncate">
+                            Bet {formatEtb(item.betAmount)} · {item.roomName}
                           </div>
                         </div>
                       </div>
-                    ))
-                  )}
+                      <div className="text-right font-mono-num shrink-0">
+                        <span className="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 font-black text-[10px]">
+                          {item.cashoutMultiplier.toFixed(2)}x
+                        </span>
+                        <div className="font-bold text-[#F5B82E] text-[10px]">
+                          {formatEtb(item.payoutAmount)}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
