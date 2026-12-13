@@ -19,7 +19,7 @@ import {
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
-import { CrashCanvasWorld } from "@/lib/crashCanvasEngine";
+import { AircraftVariant, CrashCanvasWorld } from "@/lib/crashCanvasEngine";
 import { WinCelebrationOverlay, WinCelebrationState } from "@/components/WinCelebrationOverlay";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
 
@@ -232,6 +232,7 @@ export function CrashGame({
   demoBalanceRef.current = demoBalance;
   const selectedTplIdRef = useRef<string | null>(null);
   selectedTplIdRef.current = selectedTplId;
+  const craftVariantRef = useRef<AircraftVariant>("boeing");
 
   const serverMultRef = useRef<number>(1.0);
   const displayMultRef = useRef<number>(1.0);
@@ -305,6 +306,16 @@ export function CrashGame({
     () => rooms.find((r) => r.template.id === selectedTplId) ?? rooms[0] ?? null,
     [rooms, selectedTplId],
   );
+
+  // Map room tier to distinct aircraft size, color & silhouette
+  const activeCraftVariant: AircraftVariant = useMemo(() => {
+    if (!activeRoom) return "boeing";
+    const name = activeRoom.template.name.toLowerCase();
+    if (name.includes("vip") || activeRoom.template.minBet >= 15000) return "spaceship";
+    if (name.includes("express") || activeRoom.template.minBet <= 1500) return "small_jet";
+    return "boeing";
+  }, [activeRoom]);
+  craftVariantRef.current = activeCraftVariant;
 
   // Sync simulated live feed per round ID
   useEffect(() => {
@@ -599,6 +610,7 @@ export function CrashGame({
                 ? flyAwayBannerRef.current?.crashPoint ?? serverMultRef.current
                 : serverMultRef.current,
             timeSec: ts / 1000,
+            craftVariant: craftVariantRef.current,
           });
           ctx.restore();
         }

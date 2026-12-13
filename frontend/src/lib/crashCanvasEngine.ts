@@ -2,6 +2,8 @@
 
 import { lottieCache, LOTTIE_ASSETS } from "@/lib/lottieCache";
 
+export type AircraftVariant = "small_jet" | "boeing" | "spaceship";
+
 export interface ParachuteDropItem {
   active: boolean;
   x: number;
@@ -59,6 +61,7 @@ function lerpColor(hexA: [number, number, number], hexB: [number, number, number
 export class CrashCanvasWorld {
   private jetImage: HTMLImageElement | null = null;
   private flameImages: HTMLImageElement[] = [];
+  private craftSprites: Record<AircraftVariant, HTMLCanvasElement> | null = null;
   private cloudSprites: HTMLCanvasElement[] = [];
   private buildingSprites: Record<"tower" | "hangar" | "terminal", HTMLCanvasElement> | null = null;
   private parachuteSprite: HTMLCanvasElement | null = null;
@@ -66,6 +69,7 @@ export class CrashCanvasWorld {
   private planetSprite: HTMLCanvasElement | null = null;
   private satelliteSprite: HTMLCanvasElement | null = null;
   private preloaded = false;
+  private lastCanvasWidth = 640;
 
   private buildings: BuildingSprite[] = [];
   private clouds: CloudInstance[] = [];
@@ -115,8 +119,8 @@ export class CrashCanvasWorld {
     const kinds: Array<"tower" | "hangar" | "terminal"> = ["hangar", "terminal", "tower", "hangar", "terminal", "tower"];
     let cursorX = 40;
     this.buildings = kinds.map((kind, i) => {
-      const w = kind === "tower" ? 56 : kind === "hangar" ? 132 : 148;
-      const h = kind === "tower" ? 118 : kind === "hangar" ? 64 : 76;
+      const w = kind === "tower" ? 72 : kind === "hangar" ? 148 : 168;
+      const h = kind === "tower" ? 136 : kind === "hangar" ? 72 : 84;
       const item: BuildingSprite = { x: cursorX, kind, w, h };
       cursorX += w + 70 + (i % 2) * 35;
       return item;
@@ -146,6 +150,11 @@ export class CrashCanvasWorld {
     this.preloaded = true;
 
     // Build procedural offscreen sprites immediately in memory
+    this.craftSprites = {
+      small_jet: this.buildSmallJetSprite(),
+      boeing: this.buildBoeingSprite(),
+      spaceship: this.buildSpaceshipSprite(),
+    };
     this.cloudSprites = [0, 1, 2].map((v) => this.buildCloudSprite(v));
     this.buildingSprites = {
       tower: this.buildTowerSprite(),
@@ -214,11 +223,13 @@ export class CrashCanvasWorld {
       slot = this.parachutePool.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest), this.parachutePool[0]);
     }
     slot.active = true;
-    // Always spawn above and behind (to the left of) the aircraft
-    slot.x = this.lastJetX - 44 - Math.random() * 42;
-    slot.y = Math.max(46, this.lastJetY - 28 - Math.random() * 28);
-    slot.vx = -60 - Math.random() * 38;
-    slot.vy = 18 + Math.random() * 14;
+    // Always spawn along the very top sky band so parachutes NEVER overlay the aircraft
+    const minX = Math.max(70, this.lastCanvasWidth * 0.14);
+    const maxX = Math.max(minX + 120, this.lastCanvasWidth * 0.84);
+    slot.x = minX + Math.random() * (maxX - minX);
+    slot.y = 48 + Math.random() * 18;
+    slot.vx = -28 - Math.random() * 24;
+    slot.vy = 9 + Math.random() * 7;
     slot.age = 0;
     slot.swayPhase = Math.random() * Math.PI * 2;
     slot.label = label;
@@ -236,9 +247,11 @@ export class CrashCanvasWorld {
       status: "betting" | "flying" | "crashed";
       serverMult: number;
       timeSec: number;
+      craftVariant?: AircraftVariant;
     },
   ) {
-    const { status, serverMult, timeSec } = state;
+    const { status, serverMult, timeSec, craftVariant = "boeing" } = state;
+    this.lastCanvasWidth = width;
     const isFlying = status === "flying";
     const isCrashed = status === "crashed";
 
@@ -300,11 +313,11 @@ export class CrashCanvasWorld {
       this.flyAwayScale = Math.max(0.28, this.flyAwayScale - 0.55 * dt);
     }
 
-    // Centered upper-sky framing: rests horizontally (0°) on runway at countdown, lifts cleanly above lower multiplier HUD
+    // Centered upper-mid framing: rests horizontally (0°) on runway at countdown, lifts cleanly below top parachutes & above lower HUD
     const liftT = status === "betting" ? 0 : clamp(Math.log(Math.max(1, serverMult)) / Math.log(2.2), 0, 1);
     const restX = width * 0.5;
-    const restY = runwayY - 26;
-    const centerCruiseY = height * 0.34;
+    const restY = runwayY - 28;
+    const centerCruiseY = height * 0.41;
 
     const bob = isFlying ? Math.sin(timeSec * 3.6) * 4.5 : 0;
     const jetX = restX + (isCrashed ? this.flyAwayOffsetX : 0);
@@ -315,12 +328,13 @@ export class CrashCanvasWorld {
 
     // 0° horizontal at countdown & 1.00x, gentle ~12°–15° climb angle as multiplier builds
     const pitchDeg = status === "betting" ? 0 : isCrashed ? -22 : -13.5 * clamp((serverMult - 1.0) / 1.2, 0, 1);
-    const jetScale = isCrashed ? this.flyAwayScale : 1;
+    const roomScale = craftVariant === "small_jet" ? 0.78 : craftVariant === "spaceship" ? 1.32 : 1.18;
+    const jetScale = (isCrashed ? this.flyAwayScale : 1) * roomScale;
 
     // 5b. Exponential Climax Graph & Contrail Trailer behind the Aircraft
     const pitchRad = (pitchDeg * Math.PI) / 180;
-    const tailX = jetX - Math.cos(pitchRad) * 34 * jetScale;
-    const tailY = jetY - Math.sin(pitchRad) * 34 * jetScale + 4 * jetScale;
+    const tailX = jetX - Math.cos(pitchRad) * 38 * jetScale;
+    const tailY = jetY - Math.sin(pitchRad) * 38 * jetScale + 4 * jetScale;
     if (isFlying) {
       this.frozenCurveEndX = tailX;
       this.frozenCurveEndY = tailY;
@@ -337,10 +351,11 @@ export class CrashCanvasWorld {
       isCrashed && this.hasFrozenCurveEnd ? this.frozenCurveEndX : tailX,
       isCrashed && this.hasFrozenCurveEnd ? this.frozenCurveEndY : tailY,
       timeSec,
+      craftVariant,
     );
 
-    if (jetX < width + 180 && jetY > -180) {
-      this.drawAircraft(ctx, jetX, jetY, pitchDeg, jetScale, isFlying || isCrashed, timeSec);
+    if (jetX < width + 200 && jetY > -200) {
+      this.drawAircraft(ctx, jetX, jetY, pitchDeg, jetScale, isFlying || isCrashed, timeSec, craftVariant);
     }
   }
 
@@ -355,6 +370,7 @@ export class CrashCanvasWorld {
     endX: number,
     endY: number,
     timeSec: number,
+    craftVariant: AircraftVariant,
   ) {
     const graphLeft = 42;
     const graphBottom = lerp(height - 26, runwayY - 8, groundAlpha);
@@ -456,8 +472,16 @@ export class CrashCanvasWorld {
       const trailLen = 84;
       const trailGrad = ctx.createLinearGradient(clampedEndX - trailLen, clampedEndY + 12, clampedEndX, clampedEndY);
       trailGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
-      trailGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.35)");
-      trailGrad.addColorStop(1, "rgba(253, 224, 71, 0.85)");
+      if (craftVariant === "small_jet") {
+        trailGrad.addColorStop(0.55, "rgba(56, 189, 248, 0.4)");
+        trailGrad.addColorStop(1, "rgba(186, 230, 253, 0.9)");
+      } else if (craftVariant === "spaceship") {
+        trailGrad.addColorStop(0.55, "rgba(192, 132, 252, 0.45)");
+        trailGrad.addColorStop(1, "rgba(232, 121, 249, 0.92)");
+      } else {
+        trailGrad.addColorStop(0.55, "rgba(16, 185, 129, 0.4)");
+        trailGrad.addColorStop(1, "rgba(253, 224, 71, 0.9)");
+      }
 
       ctx.strokeStyle = trailGrad;
       ctx.lineWidth = 5;
@@ -642,34 +666,35 @@ export class CrashCanvasWorld {
 
   private renderParachutes(ctx: CanvasRenderingContext2D, _width: number, height: number, dt: number) {
     ctx.save();
-    const maxMidAirY = height * 0.62;
+    // Strict upper-sky ceiling so parachutes ALWAYS remain at the very top and never overlay the aircraft
+    const maxTopZoneY = Math.min(height * 0.25, Math.max(92, this.lastJetY - 56));
     for (const p of this.parachutePool) {
       if (!p.active) continue;
       p.age += dt;
-      p.x += p.vx * dt + Math.sin(p.age * 3.8 + p.swayPhase) * 14 * dt;
+      p.x += p.vx * dt + Math.sin(p.age * 3.8 + p.swayPhase) * 10 * dt;
       p.y += p.vy * dt;
 
-      // Fade out smoothly in mid-air before ever reaching the ground/runway
+      // Fade out smoothly in the upper sky before approaching the aircraft or edges
       const fadeOut =
-        p.age > 2.2
-          ? Math.max(0, 1 - (p.age - 2.2) / 0.7)
-          : p.y > maxMidAirY - 36
-            ? Math.max(0, (maxMidAirY - p.y) / 36)
+        p.age > 2.0
+          ? Math.max(0, 1 - (p.age - 2.0) / 0.65)
+          : p.y > maxTopZoneY - 24
+            ? Math.max(0, (maxTopZoneY - p.y) / 24)
             : 1;
 
-      if (fadeOut <= 0.02 || p.x < -110 || p.y >= maxMidAirY) {
+      if (fadeOut <= 0.02 || p.x < -110 || p.y >= maxTopZoneY) {
         p.active = false;
         continue;
       }
 
-      const tilt = Math.sin(p.age * 3.8 + p.swayPhase) * 0.14;
+      const tilt = Math.sin(p.age * 3.8 + p.swayPhase) * 0.12;
       ctx.save();
       ctx.globalAlpha = fadeOut * clamp(p.age * 5, 0, 1);
       ctx.translate(p.x, p.y);
       ctx.rotate(tilt);
 
       if (this.parachuteSprite) {
-        ctx.drawImage(this.parachuteSprite, -20, -28, 40, 44);
+        ctx.drawImage(this.parachuteSprite, -18, -24, 36, 40);
       }
 
       // Floating player & ETB payout badge attached to package
@@ -677,9 +702,9 @@ export class CrashCanvasWorld {
       ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
       const tw = ctx.measureText(badgeText).width;
       const bw = tw + 14;
-      const bh = 18;
+      const bh = 17;
       const bx = -bw / 2;
-      const by = 18;
+      const by = 16;
 
       ctx.fillStyle = p.isMine ? "rgba(16, 185, 129, 0.95)" : "rgba(15, 23, 42, 0.88)";
       ctx.strokeStyle = p.isMine ? "#A7F3D0" : "rgba(245, 184, 46, 0.7)";
@@ -707,40 +732,67 @@ export class CrashCanvasWorld {
     scale: number,
     afterburnerOn: boolean,
     timeSec: number,
+    craftVariant: AircraftVariant,
   ) {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scale, scale);
 
-    // jet_body.png artwork nose is tilted ~34° up; +34° clockwise brings it to 0° horizontal
-    const baseArtworkCorrectionRad = (34 * Math.PI) / 180;
     const pitchRad = (pitchDeg * Math.PI) / 180;
     ctx.rotate(pitchRad);
 
-    // Subtle under-jet thrust halo when flying
+    // Distinct engine thrust halo & plume per aircraft tier
     if (afterburnerOn) {
-      const glow = ctx.createRadialGradient(-34, 6, 2, -34, 6, 36);
-      glow.addColorStop(0, "rgba(250, 204, 21, 0.65)");
-      glow.addColorStop(0.5, "rgba(56, 189, 248, 0.25)");
+      const glow = ctx.createRadialGradient(-44, 4, 2, -44, 4, 36);
+      if (craftVariant === "small_jet") {
+        glow.addColorStop(0, "rgba(56, 189, 248, 0.8)");
+        glow.addColorStop(0.55, "rgba(14, 165, 233, 0.28)");
+      } else if (craftVariant === "spaceship") {
+        glow.addColorStop(0, "rgba(232, 121, 249, 0.9)");
+        glow.addColorStop(0.5, "rgba(168, 85, 247, 0.35)");
+      } else {
+        glow.addColorStop(0, "rgba(250, 204, 21, 0.75)");
+        glow.addColorStop(0.55, "rgba(249, 115, 22, 0.28)");
+      }
       glow.addColorStop(1, "rgba(0,0,0,0)");
       ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(-34, 6, 36, 0, Math.PI * 2);
+      ctx.arc(-44, 4, 36, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Dynamic flickering jet/plasma plume
+      const flicker = 0.88 + Math.sin(timeSec * 42) * 0.14;
+      const plumeGrad = ctx.createLinearGradient(-44, 3, -44 - 46 * flicker, 3);
+      if (craftVariant === "small_jet") {
+        plumeGrad.addColorStop(0, "rgba(224, 242, 254, 0.95)");
+        plumeGrad.addColorStop(0.45, "rgba(56, 189, 248, 0.8)");
+        plumeGrad.addColorStop(1, "rgba(56, 189, 248, 0)");
+      } else if (craftVariant === "spaceship") {
+        plumeGrad.addColorStop(0, "rgba(250, 245, 255, 0.98)");
+        plumeGrad.addColorStop(0.45, "rgba(217, 70, 239, 0.85)");
+        plumeGrad.addColorStop(1, "rgba(139, 92, 246, 0)");
+      } else {
+        plumeGrad.addColorStop(0, "rgba(254, 249, 195, 0.95)");
+        plumeGrad.addColorStop(0.45, "rgba(251, 146, 60, 0.8)");
+        plumeGrad.addColorStop(1, "rgba(239, 68, 68, 0)");
+      }
+      ctx.fillStyle = plumeGrad;
+      ctx.beginPath();
+      ctx.moveTo(-42, -5);
+      ctx.lineTo(-42 - 48 * flicker, 3);
+      ctx.lineTo(-42, 11);
+      ctx.closePath();
       ctx.fill();
     }
 
-    if (this.jetImage) {
+    const sprite = this.craftSprites?.[craftVariant];
+    if (sprite) {
+      ctx.drawImage(sprite, -62, -35, 124, 70);
+    } else if (this.jetImage) {
+      const baseArtworkCorrectionRad = (34 * Math.PI) / 180;
       ctx.rotate(baseArtworkCorrectionRad);
-      // Draw pulsing afterburner flame sprite behind jet tail
-      if (afterburnerOn && this.flameImages.length > 0) {
-        const fIdx = Math.floor(timeSec * 24) % this.flameImages.length;
-        const fImg = this.flameImages[fIdx];
-        const flicker = 0.92 + Math.sin(timeSec * 40) * 0.1;
-        ctx.drawImage(fImg, -74 * flicker, 4, 58 * flicker, 36 * flicker);
-      }
       ctx.drawImage(this.jetImage, -52, -36, 108, 73);
     } else {
-      // Crisp fallback vector jet while image finishes initial decode
       ctx.fillStyle = "#F5B82E";
       ctx.beginPath();
       ctx.moveTo(46, 0);
@@ -752,6 +804,254 @@ export class CrashCanvasWorld {
     }
 
     ctx.restore();
+  }
+
+  // ---------- Room-Tier Aircraft Sprites (2x High-DPI Offscreen) ----------
+  private buildSmallJetSprite(): HTMLCanvasElement {
+    const c = document.createElement("canvas");
+    c.width = 248;
+    c.height = 140;
+    const ctx = c.getContext("2d")!;
+    ctx.scale(2, 2);
+
+    // Swept vertical tail fin (Sky-Cyan + Racing White)
+    ctx.fillStyle = "#0284C7";
+    ctx.beginPath();
+    ctx.moveTo(28, 36);
+    ctx.lineTo(14, 12);
+    ctx.lineTo(30, 12);
+    ctx.lineTo(44, 34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Fuselage body
+    const bodyGrad = ctx.createLinearGradient(20, 26, 20, 48);
+    bodyGrad.addColorStop(0, "#F8FAFC");
+    bodyGrad.addColorStop(0.55, "#BAE6FD");
+    bodyGrad.addColorStop(1, "#0369A1");
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(20, 38);
+    ctx.quadraticCurveTo(58, 25, 108, 36);
+    ctx.quadraticCurveTo(116, 39, 108, 43);
+    ctx.quadraticCurveTo(60, 48, 22, 42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sleek cyan racing stripe
+    ctx.fillStyle = "#0EA5E9";
+    ctx.fillRect(34, 37, 56, 2.5);
+
+    // Bubble fighter canopy
+    const glass = ctx.createLinearGradient(74, 27, 94, 36);
+    glass.addColorStop(0, "#38BDF8");
+    glass.addColorStop(1, "#0F172A");
+    ctx.fillStyle = glass;
+    ctx.beginPath();
+    ctx.moveTo(70, 32);
+    ctx.quadraticCurveTo(84, 24, 98, 34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Delta sport wing
+    ctx.fillStyle = "#0284C7";
+    ctx.beginPath();
+    ctx.moveTo(48, 40);
+    ctx.lineTo(36, 54);
+    ctx.lineTo(66, 42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Engine exhaust nozzle
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(16, 36, 6, 7);
+    return c;
+  }
+
+  private buildBoeingSprite(): HTMLCanvasElement {
+    const c = document.createElement("canvas");
+    c.width = 248;
+    c.height = 140;
+    const ctx = c.getContext("2d")!;
+    ctx.scale(2, 2);
+
+    // Large commercial tail fin (Ethiopian Green / Gold / Red livery)
+    ctx.fillStyle = "#10B981";
+    ctx.beginPath();
+    ctx.moveTo(20, 34);
+    ctx.lineTo(8, 7);
+    ctx.lineTo(25, 7);
+    ctx.lineTo(39, 31);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#F5B82E";
+    ctx.beginPath();
+    ctx.moveTo(15, 22);
+    ctx.lineTo(12, 15);
+    ctx.lineTo(29, 15);
+    ctx.lineTo(33, 22);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#EF4444";
+    ctx.beginPath();
+    ctx.moveTo(18, 28);
+    ctx.lineTo(15, 22);
+    ctx.lineTo(33, 22);
+    ctx.lineTo(36, 28);
+    ctx.closePath();
+    ctx.fill();
+
+    // Far-side wing hint
+    ctx.fillStyle = "#94A3B8";
+    ctx.beginPath();
+    ctx.moveTo(68, 32);
+    ctx.lineTo(54, 18);
+    ctx.lineTo(64, 18);
+    ctx.lineTo(79, 32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Wide-body commercial fuselage (Pearl Gold-White -> Slate belly)
+    const bodyGrad = ctx.createLinearGradient(16, 24, 16, 48);
+    bodyGrad.addColorStop(0, "#FFFBEB");
+    bodyGrad.addColorStop(0.55, "#FDE68A");
+    bodyGrad.addColorStop(1, "#475569");
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(18, 35);
+    ctx.quadraticCurveTo(32, 25, 96, 27);
+    ctx.quadraticCurveTo(116, 30, 118, 38);
+    ctx.quadraticCurveTo(115, 45, 92, 46);
+    ctx.lineTo(24, 42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gold cheatline & emerald belly accent
+    ctx.fillStyle = "#D97706";
+    ctx.fillRect(28, 36, 78, 2.5);
+    ctx.fillStyle = "#059669";
+    ctx.fillRect(32, 39, 70, 2);
+
+    // Cockpit windshield
+    ctx.fillStyle = "#0F172A";
+    ctx.beginPath();
+    ctx.moveTo(100, 30);
+    ctx.lineTo(112, 33);
+    ctx.lineTo(108, 36);
+    ctx.lineTo(98, 34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Illuminated passenger cabin windows
+    ctx.fillStyle = "#1E293B";
+    for (let wx = 34; wx <= 92; wx += 5) {
+      ctx.fillRect(wx, 31.5, 2.8, 2.8);
+    }
+
+    // Main swept wing + winglet
+    const wingGrad = ctx.createLinearGradient(52, 40, 34, 58);
+    wingGrad.addColorStop(0, "#E2E8F0");
+    wingGrad.addColorStop(1, "#64748B");
+    ctx.fillStyle = wingGrad;
+    ctx.beginPath();
+    ctx.moveTo(56, 39);
+    ctx.lineTo(30, 56);
+    ctx.lineTo(44, 57);
+    ctx.lineTo(74, 41);
+    ctx.closePath();
+    ctx.fill();
+
+    // Twin under-wing turbine nacelle
+    ctx.fillStyle = "#1E293B";
+    ctx.beginPath();
+    ctx.roundRect(50, 44, 18, 8, 3);
+    ctx.fill();
+    ctx.fillStyle = "#F5B82E";
+    ctx.fillRect(66, 45, 2.5, 6);
+
+    // Tail exhaust cone
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(14, 35, 6, 7);
+    return c;
+  }
+
+  private buildSpaceshipSprite(): HTMLCanvasElement {
+    const c = document.createElement("canvas");
+    c.width = 248;
+    c.height = 140;
+    const ctx = c.getContext("2d")!;
+    ctx.scale(2, 2);
+
+    // Upper dorsal star-fin (Royal Violet + Gold trim)
+    ctx.fillStyle = "#7E22CE";
+    ctx.beginPath();
+    ctx.moveTo(26, 32);
+    ctx.lineTo(10, 8);
+    ctx.lineTo(34, 12);
+    ctx.lineTo(52, 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#F5B82E";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Lower stabilizer fin
+    ctx.fillStyle = "#581C87";
+    ctx.beginPath();
+    ctx.moveTo(32, 43);
+    ctx.lineTo(16, 56);
+    ctx.lineTo(44, 46);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sleek armored starship hull (Obsidian + Royal Purple + Neon Cyan core)
+    const hullGrad = ctx.createLinearGradient(20, 22, 118, 48);
+    hullGrad.addColorStop(0, "#3B0764");
+    hullGrad.addColorStop(0.5, "#9333EA");
+    hullGrad.addColorStop(1, "#F5B82E");
+    ctx.fillStyle = hullGrad;
+    ctx.beginPath();
+    ctx.moveTo(18, 33);
+    ctx.lineTo(54, 24);
+    ctx.lineTo(118, 36);
+    ctx.lineTo(94, 46);
+    ctx.lineTo(22, 44);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing plasma cockpit dome
+    const domeGrad = ctx.createLinearGradient(68, 24, 96, 36);
+    domeGrad.addColorStop(0, "#67E8F9");
+    domeGrad.addColorStop(0.6, "#06B6D4");
+    domeGrad.addColorStop(1, "#1E1B4B");
+    ctx.fillStyle = domeGrad;
+    ctx.beginPath();
+    ctx.moveTo(64, 30);
+    ctx.quadraticCurveTo(84, 19, 102, 33);
+    ctx.closePath();
+    ctx.fill();
+
+    // Energy conduit trim along flank
+    ctx.strokeStyle = "#67E8F9";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(30, 37);
+    ctx.lineTo(96, 37);
+    ctx.stroke();
+
+    // Twin ion thruster pods
+    ctx.fillStyle = "#1E1B4B";
+    ctx.strokeStyle = "#E879F9";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(14, 30, 12, 7, 2);
+    ctx.roundRect(14, 40, 12, 7, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    return c;
   }
 
   // ---------- Pre-rendered Offscreen Sprites ----------
@@ -796,75 +1096,192 @@ export class CrashCanvasWorld {
 
   private buildTowerSprite(): HTMLCanvasElement {
     const c = document.createElement("canvas");
-    c.width = 56;
-    c.height = 118;
+    c.width = 72;
+    c.height = 136;
     const ctx = c.getContext("2d")!;
-    // Shaft
-    ctx.fillStyle = "#1E293B";
-    ctx.fillRect(20, 32, 16, 86);
-    // Cab
-    ctx.fillStyle = "#334155";
+
+    // 3D-shaded concrete shaft
+    const shaftGrad = ctx.createLinearGradient(24, 38, 48, 38);
+    shaftGrad.addColorStop(0, "#334155");
+    shaftGrad.addColorStop(0.55, "#1E293B");
+    shaftGrad.addColorStop(1, "#0F172A");
+    ctx.fillStyle = shaftGrad;
+    ctx.fillRect(25, 42, 22, 94);
+
+    // Concrete horizontal structural bands & illuminated stairwell windows
+    ctx.fillStyle = "#475569";
+    for (let y = 52; y < 126; y += 16) {
+      ctx.fillRect(25, y, 22, 2);
+      ctx.fillStyle = "rgba(253, 224, 71, 0.5)";
+      ctx.fillRect(34, y + 5, 4, 7);
+      ctx.fillStyle = "#475569";
+    }
+
+    // Observation deck collar
+    ctx.fillStyle = "#475569";
     ctx.beginPath();
-    ctx.moveTo(8, 18);
-    ctx.lineTo(48, 18);
-    ctx.lineTo(42, 34);
-    ctx.lineTo(14, 34);
+    ctx.moveTo(16, 42);
+    ctx.lineTo(56, 42);
+    ctx.lineTo(48, 50);
+    ctx.lineTo(24, 50);
     ctx.closePath();
     ctx.fill();
-    // Glowing ATC glass windows
-    ctx.fillStyle = "#38BDF8";
-    ctx.fillRect(12, 21, 32, 7);
-    // Radar antenna & red beacon
-    ctx.strokeStyle = "#94A3B8";
-    ctx.lineWidth = 2;
+
+    // Angled tinted ATC control cab glass
+    const glassGrad = ctx.createLinearGradient(12, 22, 60, 42);
+    glassGrad.addColorStop(0, "#38BDF8");
+    glassGrad.addColorStop(0.5, "#0284C7");
+    glassGrad.addColorStop(1, "#0C4A6E");
+    ctx.fillStyle = glassGrad;
     ctx.beginPath();
-    ctx.moveTo(28, 18);
-    ctx.lineTo(28, 6);
+    ctx.moveTo(10, 22);
+    ctx.lineTo(62, 22);
+    ctx.lineTo(54, 42);
+    ctx.lineTo(18, 42);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mullion pillars + diagonal glass reflection
+    ctx.strokeStyle = "#0F172A";
+    ctx.lineWidth = 2;
+    for (const mx of [22, 36, 50]) {
+      ctx.beginPath();
+      ctx.moveTo(mx, 22);
+      ctx.lineTo(mx + (mx < 36 ? 2 : mx > 36 ? -2 : 0), 42);
+      ctx.stroke();
+    }
+    ctx.fillStyle = "rgba(255, 255, 255, 0.25)";
+    ctx.beginPath();
+    ctx.moveTo(16, 23);
+    ctx.lineTo(26, 23);
+    ctx.lineTo(22, 41);
+    ctx.lineTo(18, 41);
+    ctx.closePath();
+    ctx.fill();
+
+    // Roof cap, radar dome & aviation red warning strobe
+    ctx.fillStyle = "#64748B";
+    ctx.fillRect(8, 17, 56, 5);
+    ctx.fillStyle = "#CBD5E1";
+    ctx.beginPath();
+    ctx.arc(36, 17, 7, Math.PI, 0);
+    ctx.fill();
+    ctx.strokeStyle = "#94A3B8";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(36, 10);
+    ctx.lineTo(36, 3);
     ctx.stroke();
     ctx.fillStyle = "#EF4444";
     ctx.beginPath();
-    ctx.arc(28, 5, 3, 0, Math.PI * 2);
+    ctx.arc(36, 3, 2.8, 0, Math.PI * 2);
     ctx.fill();
     return c;
   }
 
   private buildHangarSprite(): HTMLCanvasElement {
     const c = document.createElement("canvas");
-    c.width = 132;
-    c.height = 64;
+    c.width = 148;
+    c.height = 72;
     const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#1E293B";
+
+    // Shaded steel curved roof
+    const roofGrad = ctx.createLinearGradient(0, 6, 0, 72);
+    roofGrad.addColorStop(0, "#475569");
+    roofGrad.addColorStop(0.45, "#1E293B");
+    roofGrad.addColorStop(1, "#0F172A");
+    ctx.fillStyle = roofGrad;
     ctx.beginPath();
-    ctx.moveTo(4, 64);
-    ctx.lineTo(4, 28);
-    ctx.quadraticCurveTo(66, 4, 128, 28);
-    ctx.lineTo(128, 64);
+    ctx.moveTo(4, 72);
+    ctx.lineTo(4, 30);
+    ctx.quadraticCurveTo(74, 4, 144, 30);
+    ctx.lineTo(144, 72);
     ctx.closePath();
     ctx.fill();
-    // Hangar bay door glow
-    ctx.fillStyle = "rgba(245, 184, 46, 0.35)";
-    ctx.fillRect(26, 36, 80, 28);
-    ctx.strokeStyle = "#475569";
-    ctx.lineWidth = 2;
-    ctx.strokeRect(26, 36, 80, 28);
+
+    // Corrugated steel roof ribs
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.lineWidth = 1;
+    for (let rx = 20; rx < 136; rx += 16) {
+      ctx.beginPath();
+      ctx.moveTo(rx, 20);
+      ctx.lineTo(rx, 72);
+      ctx.stroke();
+    }
+
+    // Illuminated open hangar bay interior
+    const bayGrad = ctx.createLinearGradient(0, 36, 0, 72);
+    bayGrad.addColorStop(0, "#0F172A");
+    bayGrad.addColorStop(0.25, "rgba(245, 184, 46, 0.48)");
+    bayGrad.addColorStop(1, "rgba(253, 224, 71, 0.16)");
+    ctx.fillStyle = bayGrad;
+    ctx.fillRect(26, 38, 96, 34);
+
+    // Overhead warm hangar floodlights
+    ctx.fillStyle = "#FEF08A";
+    for (const lx of [42, 74, 106]) {
+      ctx.fillRect(lx - 6, 39, 12, 3);
+    }
+
+    // Sliding hangar bay doors on left & right flanks
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(26, 38, 14, 34);
+    ctx.fillRect(108, 38, 14, 34);
+    ctx.strokeStyle = "#64748B";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(26, 38, 96, 34);
     return c;
   }
 
   private buildTerminalSprite(): HTMLCanvasElement {
     const c = document.createElement("canvas");
-    c.width = 148;
-    c.height = 76;
+    c.width = 168;
+    c.height = 84;
     const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#172033";
-    ctx.fillRect(8, 24, 132, 52);
-    ctx.fillStyle = "#334155";
-    ctx.fillRect(4, 18, 140, 8);
-    // Lit terminal windows
-    ctx.fillStyle = "rgba(253, 224, 71, 0.72)";
-    for (let x = 16; x < 128; x += 18) {
-      ctx.fillRect(x, 32, 10, 12);
-      ctx.fillRect(x, 50, 10, 10);
+
+    // Architectural concrete & glass curtain facade
+    const bodyGrad = ctx.createLinearGradient(8, 22, 160, 84);
+    bodyGrad.addColorStop(0, "#1E293B");
+    bodyGrad.addColorStop(1, "#0F172A");
+    ctx.fillStyle = bodyGrad;
+    ctx.fillRect(10, 26, 148, 58);
+
+    // Cantilevered upper terminal roof overhang with warm soffit lighting
+    ctx.fillStyle = "#64748B";
+    ctx.beginPath();
+    ctx.moveTo(2, 20);
+    ctx.lineTo(166, 20);
+    ctx.lineTo(160, 28);
+    ctx.lineTo(8, 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "rgba(253, 224, 71, 0.55)";
+    ctx.fillRect(12, 27, 144, 2);
+
+    // Floor-to-ceiling departure lounge glass panes (varied warm amber & cool cyan interior lighting)
+    for (let i = 0; i < 8; i++) {
+      const wx = 18 + i * 17;
+      ctx.fillStyle = i % 3 === 0 ? "rgba(56, 189, 248, 0.65)" : "rgba(253, 224, 71, 0.72)";
+      ctx.fillRect(wx, 33, 13, 18);
+      ctx.fillStyle = i % 2 === 0 ? "rgba(245, 184, 46, 0.45)" : "rgba(56, 189, 248, 0.35)";
+      ctx.fillRect(wx, 56, 13, 18);
+      // Window reflection highlight
+      ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.fillRect(wx + 1, 34, 3, 16);
     }
+
+    // Boarding jetbridge wing extending to the right
+    ctx.fillStyle = "#334155";
+    ctx.fillRect(148, 42, 18, 10);
+    ctx.fillStyle = "#38BDF8";
+    ctx.fillRect(152, 44, 10, 4);
+
+    // Rooftop beacon lights
+    ctx.fillStyle = "#EF4444";
+    ctx.beginPath();
+    ctx.arc(16, 18, 2, 0, Math.PI * 2);
+    ctx.arc(152, 18, 2, 0, Math.PI * 2);
+    ctx.fill();
     return c;
   }
 
