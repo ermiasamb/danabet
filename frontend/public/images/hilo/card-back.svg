@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 310" width="220" height="310">
+  <defs>
+    <linearGradient id="emeraldBack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D3B2C"/>
+      <stop offset="100%" stop-color="#051B14"/>
+    </linearGradient>
+    <linearGradient id="goldFoil" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCE181"/>
+      <stop offset="50%" stop-color="#E5A93B"/>
+      <stop offset="100%" stop-color="#B87A14"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="216" height="306" rx="16" fill="url(#emeraldBack)" stroke="url(#goldFoil)" stroke-width="3"/>
+  <rect x="12" y="12" width="196" height="286" rx="10" fill="none" stroke="url(#goldFoil)" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <rect x="20" y="20" width="180" height="270" rx="8" fill="none" stroke="url(#goldFoil)" stroke-width="1"/>
+  <!-- Corner Filigree -->
+  <circle cx="32" cy="32" r="4" fill="url(#goldFoil)" opacity="0.85"/>
+  <circle cx="188" cy="32" r="4" fill="url(#goldFoil)" opacity="0.85"/>
+  <circle cx="32" cy="278" r="4" fill="url(#goldFoil)" opacity="0.85"/>
+  <circle cx="188" cy="278" r="4" fill="url(#goldFoil)" opacity="0.85"/>
+  <!-- Center Emblem -->
+  <circle cx="110" cy="155" r="42" fill="#07261C" stroke="url(#goldFoil)" stroke-width="2"/>
+  <circle cx="110" cy="155" r="34" fill="none" stroke="url(#goldFoil)" stroke-width="1" stroke-dasharray="2 3"/>
+  <!-- Stylized Spade Emblem -->
+  <path d="M110 130 C110 130 92 148 92 158 C92 165 98 169 104 169 C106.5 169 108.5 168 109.5 166.5 L106 177 L114 177 L110.5 166.5 C111.5 168 113.5 169 116 169 C122 169 128 165 128 158 C128 148 110 130 110 130 Z" fill="url(#goldFoil)"/>
+</svg>
