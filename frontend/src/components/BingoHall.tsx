@@ -28,6 +28,7 @@ import { Locale, t, formatEtb } from "@/lib/i18n";
 import { bingoAudio, numberToAmharicText, VoiceLangMode } from "@/lib/bingoAudio";
 import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
+import { HiLoWinVfx } from "@/components/HiLoWinVfx";
 
 interface BingoCard {
   id: string;
@@ -688,59 +689,16 @@ export function BingoHall({
   return (
     <div className="space-y-3 sm:space-y-4">
       <ConfettiCannon active={confettiActive} onDone={dismissCelebration} />
-
-      {/* CELEBRATORY WIN OVERLAY MODAL (AUTO-CLOSES AFTER 5s OR ON USER INTERACTION) */}
-      {winCelebration && (
-        <div
-          onClick={dismissCelebration}
-          className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="animate-win-modal relative w-full max-w-sm rounded-md bg-gradient-to-b from-amber-50 via-white to-emerald-50 dark:from-[#1B2236] dark:via-[#111726] dark:to-[#0B1218] border-2 border-[#F5B82E] p-6 text-center shadow-2xl space-y-4"
-          >
-            <button
-              onClick={dismissCelebration}
-              className="absolute top-2.5 right-2.5 p-1 rounded bg-slate-200/80 dark:bg-white/10 text-slate-700 dark:text-slate-300"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            <div className="mx-auto w-14 h-14 rounded-full bg-gradient-to-br from-[#F5B82E] to-amber-600 text-slate-950 flex items-center justify-center shadow-lg animate-bounce">
-              <Trophy className="w-7 h-7" />
-            </div>
-
-            <div className="space-y-1">
-              <div className="inline-block px-2.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-black uppercase tracking-widest">
-                {winCelebration.stage.replace("_", " ")} WINNER
-              </div>
-              <h3 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                BINGO! እንኳን ደስ አለዎት!
-              </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
-                {winCelebration.roomName} · Cartela{" "}
-                <strong className="font-mono-num">{winCelebration.cardNumber ? `#${winCelebration.cardNumber}` : ""}</strong>
-              </p>
-            </div>
-
-            <div className="py-2.5 px-4 rounded-md bg-emerald-100/90 dark:bg-emerald-500/15 border border-emerald-400 dark:border-emerald-500/40">
-              <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                Reward Credited
-              </div>
-              <div className="text-2xl sm:text-3xl font-black font-mono-num text-emerald-700 dark:text-emerald-400">
-                +{formatEtb(winCelebration.rewardEtb)}
-              </div>
-            </div>
-
-            <button
-              onClick={dismissCelebration}
-              className="w-full py-2.5 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-sm shadow-md active:scale-95 transition"
-            >
-              Collect &amp; Keep Playing
-            </button>
-          </div>
-        </div>
-      )}
+      <HiLoWinVfx
+        celebration={winCelebration ? {
+          id: winCelebration.cardId,
+          amountText: formatEtb(winCelebration.rewardEtb),
+          title: `${winCelebration.stage.replace("_", " ")} WINNER`,
+          detail: `${winCelebration.roomName} · Cartela ${winCelebration.cardNumber ? `#${winCelebration.cardNumber}` : ""}`,
+        } : null}
+        onDone={dismissCelebration}
+        durationMs={5000}
+      />
 
       {/* TOP BAR + COMPACT HOUSE SWITCHER */}
       <div className="flex items-center justify-between gap-2">

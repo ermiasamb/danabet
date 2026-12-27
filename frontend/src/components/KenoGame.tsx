@@ -21,6 +21,7 @@ import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
+import { HiLoWinVfx, HiLoWinVfxState } from "@/components/HiLoWinVfx";
 
 interface KenoTicketItem {
   id: string;
@@ -118,6 +119,7 @@ export function KenoGame({
   const [picks, setPicks] = useState<number[]>([7, 14, 21, 35, 55, 72]);
   const [busy, setBusy] = useState(false);
   const [confetti, setConfetti] = useState(false);
+  const [winCelebration, setWinCelebration] = useState<HiLoWinVfxState | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [sfxOn, setSfxOn] = useState(true);
 
@@ -371,7 +373,13 @@ export function KenoGame({
         if (res.status === "won") {
           gameAudio.playCashoutChing(res.multiplier);
           setConfetti(true);
-          setTimeout(() => setConfetti(false), 2600);
+          setWinCelebration({
+            id: Date.now(),
+            amountText: formatEtb(res.payoutAmount),
+            multiplierText: `${res.multiplier}x`,
+            title: "KENO WIN",
+            detail: `${res.matchesCount} numbers matched`,
+          });
           onToast(
             `Keno WIN! ${res.matchesCount} hits (${res.multiplier}x) → +${formatEtb(res.payoutAmount)}`,
           );
@@ -504,7 +512,8 @@ export function KenoGame({
 
   return (
     <div className="max-w-6xl mx-auto">
-      <ConfettiCannon active={confetti} />
+      <ConfettiCannon active={confetti} onDone={() => setConfetti(false)} />
+      <HiLoWinVfx celebration={winCelebration} onDone={() => setWinCelebration(null)} />
 
       {/* LUXURY EMERALD & GOLD KENO CASINO CABINET */}
       <div

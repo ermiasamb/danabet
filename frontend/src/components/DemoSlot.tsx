@@ -21,6 +21,7 @@ import { Locale, t, formatEtb } from "@/lib/i18n";
 import { slotAudio } from "@/lib/slotAudio";
 import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
+import { HiLoWinVfx, HiLoWinVfxState } from "@/components/HiLoWinVfx";
 import { BarSymbolId, SlotSymbolArtwork } from "@/components/SlotIcons";
 
 type SpinSpeed = "normal" | "fast" | "turbo";
@@ -129,6 +130,7 @@ export function DemoSlot({
   const [autoMenuOpen, setAutoMenuOpen] = useState(false);
   const [showPaytable, setShowPaytable] = useState(false);
   const [confettiActive, setConfettiActive] = useState(false);
+  const [winCelebration, setWinCelebration] = useState<HiLoWinVfxState | null>(null);
   const [statusText, setStatusText] = useState<string>("GOOD LUCK!");
   const [slotConfig, setSlotConfig] = useState<{
     enabled: boolean;
@@ -294,7 +296,14 @@ export function DemoSlot({
                 : `WIN ${formatEtb(apiRes.winAmount)}`,
             );
             if (soundOnRef.current) slotAudio.playWin(apiRes.multiplier);
-            if (apiRes.multiplier >= 10 || bonusHit) setConfettiActive(true);
+            setConfettiActive(true);
+            setWinCelebration({
+              id: Date.now(),
+              amountText: formatEtb(apiRes.winAmount),
+              multiplierText: `${apiRes.multiplier}x`,
+              title: bonusHit ? "BONUS WIN" : apiRes.multiplier >= 10 ? "BIG WIN" : "WINNER",
+              detail: "Addis Bar Slots",
+            });
             onToast(
               bonusHit
                 ? `WEED BONUS TRIGGERED! ${apiRes.multiplier}x (+${formatEtb(apiRes.winAmount)})`
@@ -427,6 +436,7 @@ export function DemoSlot({
   return (
     <div className="max-w-6xl mx-auto space-y-3">
       <ConfettiCannon active={confettiActive} onDone={handleConfettiDone} />
+      <HiLoWinVfx celebration={winCelebration} onDone={() => setWinCelebration(null)} />
 
       {/* PRAGMATIC PLAY / FUGASO FULL-BLEED LIQUOR BAR STAGE (LARGE PANORAMIC BACKDROP) */}
       <div

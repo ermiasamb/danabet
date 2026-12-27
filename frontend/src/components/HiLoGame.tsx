@@ -11,7 +11,6 @@ import {
   VolumeX,
   Sparkles,
   RotateCcw,
-  Trophy,
   Crown,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -19,6 +18,7 @@ import { Locale, formatEtb } from "@/lib/i18n";
 import { slotAudio } from "@/lib/slotAudio";
 import { gameAudio } from "@/lib/gameAudio";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
+import { HiLoWinVfx } from "@/components/HiLoWinVfx";
 
 type HiLoSuit = "S" | "H" | "D" | "C";
 
@@ -720,6 +720,16 @@ export function HiLoGame({
   return (
     <div className="max-w-6xl mx-auto space-y-3">
       <ConfettiCannon active={confetti} onDone={handleConfettiDone} />
+      <HiLoWinVfx
+        celebration={cashoutOverlay ? {
+          id: `${session?.id ?? "hilo"}-${cashoutOverlay.payoutAmount}`,
+          amountText: formatEtb(cashoutOverlay.payoutAmount),
+          multiplierText: `Final Multiplier: ${cashoutOverlay.multiplier.toFixed(2)}x`,
+          title: "CASHED OUT",
+          detail: "Tap to deal next hand",
+        } : null}
+        onDone={resetToIdle}
+      />
 
       {/* LUXURY EMERALD & GOLD FELT TABLE */}
       <div
@@ -932,33 +942,7 @@ export function HiLoGame({
               </div>
             </div>
 
-            {/* State 3: Win / Cashout Celebratory Overlay */}
-            {cashoutOverlay && (
-              <div
-                onClick={resetToIdle}
-                role="status"
-                className="absolute inset-0 z-30 flex items-center justify-center cursor-pointer"
-              >
-                <div className="animate-hilo-win-pop relative px-6 py-4 rounded-2xl border-2 border-[#F7C348] bg-gradient-to-b from-[#0C3B2B]/95 via-[#07241A]/95 to-[#04150F]/95 shadow-[0_0_45px_rgba(247,195,72,0.55)] backdrop-blur-xl text-center">
-                  {/* Subtle Gold Particle Burst */}
-                  <span className="pointer-events-none absolute -top-2 -left-2 w-2.5 h-2.5 rounded-full bg-[#F7C348] animate-ping" />
-                  <span className="pointer-events-none absolute -top-3 right-6 w-2 h-2 rounded-full bg-emerald-300 animate-ping" />
-                  <span className="pointer-events-none absolute -bottom-2 -right-2 w-2.5 h-2.5 rounded-full bg-[#F7C348] animate-ping" />
-                  <span className="pointer-events-none absolute bottom-3 -left-3 w-2 h-2 rounded-full bg-amber-200 animate-ping" />
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F7C348]/20 border border-[#F7C348]/50 text-[10px] font-black uppercase tracking-widest text-[#F7C348] mb-1.5">
-                    <Trophy className="w-3 h-3" />
-                    CASHED OUT
-                  </div>
-                  <div className="text-2xl sm:text-3xl font-black font-mono-num text-[#F7C348] drop-shadow">
-                    +{formatEtb(cashoutOverlay.payoutAmount)}
-                  </div>
-                  <div className="text-xs sm:text-sm font-extrabold font-mono-num text-emerald-300 mt-0.5">
-                    Final Multiplier: {cashoutOverlay.multiplier.toFixed(2)}x
-                  </div>
-                  <div className="text-[10px] text-slate-300/80 mt-1">Tap to deal next hand</div>
-                </div>
-              </div>
-            )}
+
           </div>
 
           {/* MOBILE COMPACT CARD TRAIL DIRECTLY UNDER CENTER CARD STAGE (< md) */}

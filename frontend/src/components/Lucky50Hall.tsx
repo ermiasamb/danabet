@@ -6,6 +6,7 @@ import { Trophy, Sparkles, Dices, ShieldCheck, CheckCircle2, Users, Coins } from
 import { apiFetch } from "@/lib/api";
 import { Locale, formatEtb } from "@/lib/i18n";
 import { ConfettiCannon } from "@/components/ConfettiCannon";
+import { HiLoWinVfx, HiLoWinVfxState } from "@/components/HiLoWinVfx";
 import { slotAudio } from "@/lib/slotAudio";
 import { gameAudio } from "@/lib/gameAudio";
 
@@ -76,6 +77,7 @@ export function Lucky50Hall({
   const [stagedNumbers, setStagedNumbers] = useState<number[]>([]);
   const [buying, setBuying] = useState(false);
   const [confetti, setConfetti] = useState(false);
+  const [winCelebration, setWinCelebration] = useState<HiLoWinVfxState | null>(null);
   const [drumDisplay, setDrumDisplay] = useState<number>(25);
 
   const celebratedRoundRef = useRef<string | null>(null);
@@ -165,6 +167,12 @@ export function Lucky50Hall({
     ) {
       celebratedRoundRef.current = activeRoom.round.id;
       setConfetti(true);
+      setWinCelebration({
+        id: activeRoom.round.id,
+        amountText: formatEtb(activeRoom.round.myWonAmount),
+        title: "LUCKY 50 WINNER",
+        detail: activeRoom.template.name,
+      });
       slotAudio.unlock();
       slotAudio.playWin(12);
       onToast(`LUCKY 50 WINNER! +${formatEtb(activeRoom.round.myWonAmount)}!`);
@@ -245,6 +253,7 @@ export function Lucky50Hall({
   return (
     <div className="max-w-6xl mx-auto space-y-3">
       <ConfettiCannon active={confetti} onDone={handleConfettiDone} />
+      <HiLoWinVfx celebration={winCelebration} onDone={() => setWinCelebration(null)} />
 
       {/* 7-ROOM TIER SELECTOR BAR (10, 20, 50, 100, 200, 500, 1000 ETB) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">

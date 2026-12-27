@@ -530,6 +530,23 @@ export default function DanabetHome() {
               </div>
             </div>
 
+            <nav aria-label="Primary navigation" className="hidden md:flex items-center justify-end gap-0.5 border-t border-slate-200/70 px-2 py-1.5 dark:border-white/[0.08] lg:gap-1.5 lg:px-4">
+              {([
+                { id: "home" as const, label: "HOME", icon: <Sparkles className="h-3.5 w-3.5" /> },
+                { id: "bingo" as const, label: "BINGO", icon: <BingoBallNavIcon className="h-4 w-4" /> },
+                { id: "slot" as const, label: "SLOTS", icon: <Slot777NavIcon className="h-4 w-4" /> },
+                { id: "crash" as const, label: "CRASH", icon: <CrashJetNavIcon className="h-4 w-4" /> },
+                { id: "mines" as const, label: "MINES", icon: <MinesBombNavIcon className="h-4 w-4" /> },
+                { id: "keno" as const, label: "KENO", icon: <KenoGridNavIcon className="h-4 w-4" /> },
+                { id: "hilo" as const, label: "HI-LO", icon: <HiLoNavIcon className="h-4 w-4" /> },
+                { id: "lucky50" as const, label: "LUCKY 50", icon: <Lucky50NavIcon className="h-4 w-4" /> },
+              ]).map((item) => (
+                <button key={item.id} onClick={() => setTab(item.id)} aria-current={tab === item.id ? "page" : undefined}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1.5 text-[8px] font-black tracking-wide transition hover:bg-slate-200 dark:hover:bg-white/[0.08] sm:px-2 sm:text-[9px] lg:gap-1.5 lg:px-2.5 ${tab === item.id ? "bg-amber-400/15 text-amber-700 dark:text-amber-200" : "text-slate-600 dark:text-slate-300"}`}>
+                  {item.icon}<span>{item.label}</span>
+                </button>
+              ))}
+            </nav>
           </div>
         </div>
       </header>
