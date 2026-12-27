@@ -14,6 +14,7 @@ import { CrashGame } from "@/components/CrashGame";
 import { MinesGame } from "@/components/MinesGame";
 import { KenoGame } from "@/components/KenoGame";
 import { WalletPanel } from "@/components/WalletPanel";
+import { GameModeSwitcher } from "@/components/GameModeSwitcher";
 import {
   WingedGoldCrest,
   BingoBallNavIcon,
@@ -72,6 +73,9 @@ export default function DanabetHome() {
   const [locale, setLocale] = useState<Locale>("en");
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [tab, setTab] = useState<Tab>("bingo");
+  const [gameMode, setGameMode] = useState<"demo" | "real">("demo");
+  const [pageLoading, setPageLoading] = useState(false);
+  const previousTabRef = useRef<Tab | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -174,6 +178,18 @@ export default function DanabetHome() {
 
   useEffect(() => {
     gameAudio.setScene(tab);
+  }, [tab]);
+
+  useEffect(() => {
+    if (previousTabRef.current === null) {
+      previousTabRef.current = tab;
+      return;
+    }
+    if (previousTabRef.current === tab) return;
+    previousTabRef.current = tab;
+    setPageLoading(true);
+    const timer = window.setTimeout(() => setPageLoading(false), 700);
+    return () => window.clearTimeout(timer);
   }, [tab]);
 
   useEffect(() => {
@@ -347,7 +363,7 @@ export default function DanabetHome() {
                   setMobileMenuOpen(false);
                   setTab("bingo");
                 }}
-                className="group flex items-center gap-2 pr-2 py-0.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] shrink-0 transition"
+                className="group hidden md:flex items-center gap-2 pr-2 py-0.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] shrink-0 transition"
                 title="Danabet Home"
                 aria-label="Danabet Home"
               >
@@ -415,40 +431,40 @@ export default function DanabetHome() {
                   <span className="hidden md:inline">{musicOn ? "MUSIC" : "MUTED"}</span>
                 </button>
 
-                {/* Shimmering Gold Account & Balance Pill */}
-                <div className="group relative overflow-hidden flex items-stretch rounded-xl bg-gradient-to-b from-[#FFE885] via-[#F5B82E] to-[#C8820A] text-slate-950 border border-amber-200/80 shadow-[0_4px_14px_rgba(245,184,46,0.3)]">
-                  <div className="pointer-events-none absolute inset-y-0 left-0 w-10 bg-gradient-to-r from-transparent via-white/55 to-transparent group-hover-shimmer -translate-x-24" />
-                  <button
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setMobileMenuOpen(false);
-                      if (token && user) setTab("account");
-                      else setAuthModalOpen(true);
-                    }}
-                    className="relative px-2 sm:px-2.5 py-1 flex items-center justify-center hover:bg-black/5 transition focus-visible:outline-none"
-                    title={user ? `My Account (${user.phone})` : "My Account / Sign In"}
-                    aria-label="My Account"
-                  >
-                    <UserIcon className="w-4 h-4 fill-slate-950 text-slate-950 shrink-0" />
-                  </button>
-                  <button
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setMobileMenuOpen(false);
-                      if (token && user) setTab("wallet");
-                      else setAuthModalOpen(true);
-                    }}
-                    className="relative px-2 sm:px-2.5 py-1 border-l border-slate-950/20 bg-black/5 hover:bg-black/10 flex flex-col justify-center items-end leading-none transition focus-visible:outline-none"
-                    title="Wallet Balance"
-                  >
-                    <span className="text-[7px] sm:text-[8px] font-black uppercase tracking-wider text-slate-900/75">
-                      {token && user ? "BAL" : "GUEST"}
-                    </span>
-                    <span className="text-[10px] sm:text-xs font-black font-mono-num text-slate-950 whitespace-nowrap">
-                      {token && user ? formatEtb(wallet?.spendable ?? 0) : "SIGN IN"}
-                    </span>
-                  </button>
-                </div>
+                {/* Compact account action, styled like the utility controls */}
+                <button
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setMobileMenuOpen(false);
+                    if (token && user) setTab("account");
+                    else setAuthModalOpen(true);
+                  }}
+                  className="h-8 sm:h-9 px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-200 flex items-center gap-1.5 text-[10px] font-black transition active:scale-95"
+                  title={user ? `My Account (${user.phone})` : "My Account / Sign In"}
+                  aria-label="My Account"
+                >
+                  <UserIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden lg:inline">My Account</span>
+                </button>
+
+                {/* Wallet balance remains a compact, separate status pill */}
+                <button
+                  onClick={() => {
+                    setMoreOpen(false);
+                    setMobileMenuOpen(false);
+                    if (token && user) setTab("wallet");
+                    else setAuthModalOpen(true);
+                  }}
+                  className="h-8 sm:h-9 px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/15 border border-amber-400/30 text-amber-200 flex flex-col justify-center items-end leading-none transition"
+                  title="Wallet Balance"
+                >
+                  <span className="text-[7px] sm:text-[8px] font-black uppercase tracking-wider opacity-75">
+                    {token && user ? "BAL" : "GUEST"}
+                  </span>
+                  <span className="text-[10px] sm:text-xs font-black font-mono-num whitespace-nowrap">
+                    {token && user ? formatEtb(wallet?.spendable ?? 0) : "SIGN IN"}
+                  </span>
+                </button>
 
                 {/* Tactile Emerald Deposit Pill */}
                 <button
@@ -460,10 +476,10 @@ export default function DanabetHome() {
                   }}
                   title="Deposit ETB"
                   aria-label="Deposit ETB"
-                  className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 bg-gradient-to-b from-emerald-400 via-emerald-500 to-emerald-700 hover:brightness-110 hover:shadow-[0_0_18px_rgba(16,185,129,0.55)] text-white border border-emerald-300/60 shadow-md transition-all duration-200 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                  className="h-8 sm:h-9 px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-200 flex items-center justify-center gap-1.5 text-[10px] font-black transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
                 >
-                  <WalletPlusDepositIcon className="w-5 h-4 sm:w-6 sm:h-5 shrink-0" />
-                  <span className="hidden lg:inline text-[11px] font-black uppercase tracking-wide text-white">Deposit</span>
+                  <WalletPlusDepositIcon className="w-4 h-4 shrink-0" />
+                  <span className="hidden lg:inline">Deposit</span>
                 </button>
 
                 {/* Mobile All-Games & Settings Drawer Toggle (< md) */}
@@ -777,6 +793,17 @@ export default function DanabetHome() {
           </div>
         )}
 
+        {(tab === "bingo" || tab === "slot" || tab === "lucky50") && (
+          <GameModeSwitcher
+            mode={gameMode}
+            onChange={setGameMode}
+            demoBalance={demoBalance}
+            walletSpendable={wallet?.spendable ?? 0}
+            token={token}
+            allowedModes={tab === "slot" ? ["demo"] : ["real"]}
+            onRequireAuth={() => setAuthModalOpen(true)}
+          />
+        )}
         {tab === "bingo" && (
           <BingoHall
             locale={locale}
@@ -962,7 +989,7 @@ export default function DanabetHome() {
               {policyModal === "responsible" &&
                 "Gambling should always remain entertainment. Play strictly within your budget and only if you are aged 18 or older."}
               {policyModal === "fairness" &&
-                "Every Bingo round publishes a cryptographic SHA-256 server seed hash in the lobby before drawing begins and reveals the seed upon settlement. Demo Slots operate at a verified 96.46% theoretical RTP."}
+                "Every Bingo round publishes a cryptographic SHA-256 server seed hash in the lobby before drawing begins and reveals the seed upon settlement. Demo Slots use isolated virtual play credits."}
             </p>
             <button
               onClick={() => setPolicyModal(null)}
@@ -1147,7 +1174,7 @@ export default function DanabetHome() {
                 </li>
                 <li>
                   <button onClick={() => setTab("slot")} className="hover:text-[#F5B82E] transition">
-                    Addis Bar Demo Slots (96.46% RTP)
+                    Addis Bar Demo Slots
                   </button>
                 </li>
                 <li>
@@ -1262,6 +1289,27 @@ export default function DanabetHome() {
           </button>
         ))}
       </nav>
+
+      {pageLoading && (
+        <div role="status" aria-live="polite" aria-label={`Loading ${tab}`} className="fixed inset-0 z-[80] flex items-center justify-center overflow-hidden bg-slate-100/90 p-4 backdrop-blur-xl animate-loader-enter dark:bg-[#050914]/90">
+          <div className="pointer-events-none absolute -left-24 -top-24 h-80 w-80 rounded-full bg-sky-400/20 blur-[100px] animate-loader-orb" />
+          <div className="pointer-events-none absolute -right-20 -bottom-28 h-96 w-96 rounded-full bg-violet-500/20 blur-[110px] animate-loader-orb [animation-delay:-2s]" />
+          <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-white/80 bg-white/80 p-1 shadow-[0_35px_100px_rgba(15,23,42,.2)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#111a30]/85 dark:shadow-[0_35px_100px_rgba(0,0,0,.55)]">
+            <div className="rounded-[1.35rem] bg-gradient-to-br from-white/80 to-slate-50/70 px-6 py-8 text-center dark:from-white/[0.035] dark:to-transparent sm:px-9">
+              <div className="mx-auto mb-5 flex h-20 w-20 items-center justify-center rounded-[1.6rem] border border-sky-200 bg-gradient-to-br from-sky-100 via-white to-indigo-100 shadow-lg shadow-sky-500/15 dark:border-white/10 dark:from-sky-400/10 dark:via-[#172344] dark:to-violet-500/10">
+                <span className="animate-loader-float">
+                  {tab === "bingo" ? <BingoBallNavIcon className="h-12 w-12" /> : tab === "slot" ? <Slot777NavIcon className="h-12 w-14" /> : tab === "crash" ? <CrashJetNavIcon className="h-12 w-12" /> : tab === "mines" ? <MinesBombNavIcon className="h-12 w-12" /> : tab === "keno" ? <KenoGridNavIcon className="h-12 w-12" /> : tab === "hilo" ? <HiLoNavIcon className="h-12 w-12" /> : tab === "lucky50" ? <Lucky50NavIcon className="h-12 w-12" /> : tab === "wallet" ? <Wallet className="h-10 w-10 text-emerald-500 dark:text-emerald-300" /> : <WingedGoldCrest className="h-12 w-14" />}
+                </span>
+              </div>
+              <div className="text-[9px] font-black uppercase tracking-[0.24em] text-sky-700 dark:text-sky-300">Danabet live systems</div>
+              <h2 className="mt-2 text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-white">{tab === "lucky50" ? "Lucky 50" : tab === "hilo" ? "Hi-Lo" : tab === "wallet" ? "Your wallet" : tab === "account" ? "Your account" : tab === "bingo" ? "Live Bingo" : tab === "slot" ? "Slots" : tab === "crash" ? "Addis Jet" : tab === "mines" ? "Mines" : "Keno"}</h2>
+              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Syncing live rooms and preparing your game controls.</p>
+              <div className="mt-7 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-white/10"><div className="h-full w-2/3 rounded-full bg-gradient-to-r from-sky-500 via-cyan-400 to-violet-500 animate-loading-sweep" /></div>
+              <div className="mt-5 flex justify-center gap-2 text-[8px] font-black uppercase tracking-widest text-slate-500 dark:text-slate-400"><span className="rounded-full border border-slate-200 px-2.5 py-1 dark:border-white/10">Live rooms</span><span className="rounded-full border border-slate-200 px-2.5 py-1 dark:border-white/10">Secure session</span></div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

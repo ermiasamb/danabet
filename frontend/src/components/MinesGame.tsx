@@ -358,9 +358,6 @@ export function MinesGame({
             <span className="text-xs font-black uppercase tracking-wider text-white">
               Gem Mines
             </span>
-            <span className="text-[10px] font-mono-num text-sky-200/80">
-              · RTP {(rtpBps / 100).toFixed(1)}%
-            </span>
           </div>
 
           <div className="flex items-center gap-1.5">

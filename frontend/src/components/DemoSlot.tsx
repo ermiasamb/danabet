@@ -762,8 +762,7 @@ export function DemoSlot({
         <div className="animate-tab-in rounded-md bg-white dark:bg-[#0E131F] border border-slate-200 dark:border-white/10 p-3 space-y-2 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-400">
             <span className="font-extrabold text-slate-900 dark:text-white">
-              Liquor Bar Paytable (3×3 Center Payline • Wild &amp; Scatter Bonus • RTP{" "}
-              {((slotConfig?.targetRtpBps ?? 9646) / 100).toFixed(2)}%)
+              Liquor Bar Paytable (3×3 Center Payline • Wild &amp; Scatter Bonus)
             </span>
             <span className="font-mono-num text-amber-700 dark:text-[#F5B82E] font-bold">
               3× Weed Leaf = 30x–700x Random Bonus • 2× Weed = 2x

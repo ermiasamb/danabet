@@ -773,11 +773,7 @@ export function KenoGame({
                 {renderHalfGrid(1, 40, "TOP FIELD (1 – 40)")}
                 {renderHalfGrid(41, 80, "BOTTOM FIELD (41 – 80)")}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300/80 pt-2 border-t border-[#F5B942]/15">
-                  <span className="inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>RTP Target: {((config?.targetRtpBps ?? 9500) / 100).toFixed(2)}%</span>
-                  </span>
+                <div className="flex flex-wrap items-center justify-end gap-2 text-[11px] text-slate-300/80 pt-2 border-t border-[#F5B942]/15">
                   <div className="flex items-center gap-3">
                     <span className="inline-flex items-center gap-1.5">
                       <span className="w-2.5 h-2.5 rounded-sm bg-[#F5B82E]" /> Picked

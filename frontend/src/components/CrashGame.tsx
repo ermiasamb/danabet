@@ -1267,9 +1267,7 @@ export function CrashGame({
                   <ShieldCheck className="w-3 h-3 text-emerald-400" />
                   Provably Fair Hash: <code className="font-mono">{activeRoom.round.serverSeedHash.slice(0, 16)}…</code>
                 </span>
-                <span>
-                  RTP {((config?.targetRtpBps ?? 9600) / 100).toFixed(1)}% · Max {activeRoom.template.maxMultiplier}x
-                </span>
+                <span>Max {activeRoom.template.maxMultiplier}x</span>
               </div>
             </div>
 
