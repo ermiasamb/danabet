@@ -10,15 +10,41 @@ Monorepo with isolated `backend/`, public player `frontend/`, and restricted `ad
 
 ## Docker Quick Start (Player App + API + Socket.IO)
 
-Requirements: Docker Engine with the Docker Compose v2 plugin, `curl`, and `openssl`.
+Requirements: Docker Desktop (Windows) or Docker Engine with the Docker Compose v2 plugin (Linux/macOS). The Linux helper additionally uses `curl` and `openssl`; the PowerShell helper uses built-in Windows cryptography and web requests.
 
-From a fresh clone, run one command:
+### Windows (Docker Desktop)
+
+1. Install **Docker Desktop for Windows** and enable its WSL 2 backend. Start Docker Desktop and wait until it reports that the engine is running; use **Linux containers**.
+2. Clone the branch with the Windows deployment helper, then open PowerShell in that folder:
+
+```powershell
+git clone --branch arena/80bae0b4-danabet https://github.com/ermiasamb/danabet.git danabet
+Set-Location .\danabet
+```
+
+3. Run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\deploy\docker-up.ps1
+```
+
+On PowerShell 7, you can also run `pwsh -File .\deploy\docker-up.ps1`. The script creates `deploy/.env.docker` and generates missing secrets automatically, builds/starts the app, API, and Socket.IO gateway, then runs HTTP health checks. Open **http://localhost:8080**. The SQLite database and uploads persist in the `danabet-data` Docker volume. The first build downloads base images and npm packages, so it may take several minutes.
+
+If Docker is not recognized, restart PowerShell after installing Docker Desktop. If the script says the engine is unavailable, start Docker Desktop and verify it is using Linux containers. If port 8080 is busy, change `APP_PORT` in `deploy/.env.docker` and rerun the script.
+
+To stop the stack from PowerShell while preserving the database:
+
+```powershell
+docker compose --env-file .\deploy\.env.docker -f .\deploy\docker-compose.yml down
+```
+
+### Linux / macOS
 
 ```bash
 ./deploy/docker-up.sh
 ```
 
-The script creates `deploy/.env.docker` with random secrets on first run, builds the containers, starts the backend and player frontend behind an Nginx gateway, then checks the app, API, and Socket.IO handshake. Open **http://localhost:8080**. The SQLite database and uploaded files are kept in the named `danabet-data` Docker volume.
+Both scripts create local deployment settings with generated secrets, build and start the backend and player frontend behind an Nginx gateway, then check the app, API, and Socket.IO handshake. Open **http://localhost:8080**.
 
 To stop the stack:
 
