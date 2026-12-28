@@ -13,6 +13,10 @@ import {
   DoorOpen,
   Globe2,
   LockKeyhole,
+  MessageCircle,
+  Hand,
+  Volume2,
+  Settings,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -198,10 +202,16 @@ function LudoBoard({ movesMade, activeColor }: { movesMade: number; activeColor:
   }, []);
 
   const moveCell = movesMade > 0 ? { x: 7, y: 5 - ((movesMade - 1) % 6) } : null;
+  const startArrows: Record<string, { arrow: string; color: LudoColor }> = {
+    "7,0": { arrow: "↓", color: "green" },
+    "14,7": { arrow: "←", color: "yellow" },
+    "7,14": { arrow: "↑", color: "blue" },
+    "0,7": { arrow: "→", color: "red" },
+  };
 
   return (
-    <div className="mx-auto aspect-square w-full max-w-[620px] rounded-2xl border-[5px] border-[#D9B45B] bg-[#13251C] p-1.5 shadow-[0_24px_70px_rgba(0,0,0,.48)] sm:p-2">
-      <div className="relative grid h-full w-full overflow-hidden rounded-xl bg-[#14241E]" style={{ gridTemplateColumns: "repeat(15, minmax(0, 1fr))", gridTemplateRows: "repeat(15, minmax(0, 1fr))" }}>
+    <div className="mx-auto aspect-square w-full max-w-[720px] rounded-[1.15rem] border-[5px] border-[#D8B76E] bg-gradient-to-br from-[#FFE8A2] via-[#9C7132] to-[#E5C678] p-[5px] shadow-[0_22px_65px_rgba(0,0,0,.65),inset_0_0_0_2px_rgba(78,48,18,.75)] sm:rounded-[1.5rem] sm:border-[7px] sm:p-2">
+      <div className="relative grid h-full w-full overflow-hidden rounded-[.65rem] bg-[#14241E] gap-[1px] border border-[#533D20] sm:rounded-xl sm:gap-[2px]" style={{ gridTemplateColumns: "repeat(15, minmax(0, 1fr))", gridTemplateRows: "repeat(15, minmax(0, 1fr))" }}>
         {cells.map((cell) => {
           const color = cell.homeColor ? COLORS[cell.homeColor] : null;
           const lane = cell.laneColor ? COLORS[cell.laneColor] : null;
@@ -209,24 +219,33 @@ function LudoBoard({ movesMade, activeColor }: { movesMade: number; activeColor:
           const tokenMoved = Boolean(moveCell && cell.x === moveCell.x && cell.y === moveCell.y);
           const pawnColor = tokenMoved ? activeColor : cell.token?.color;
           const showPawn = Boolean(isToken || tokenMoved);
-          const centralColor = cell.center
-            ? cell.x === 7 && cell.y <= 6 ? COLORS.green
-              : cell.x === 8 && cell.y === 7 ? COLORS.yellow
-                : cell.x === 7 && cell.y >= 8 ? COLORS.blue
-                  : cell.x === 6 && cell.y === 7 ? COLORS.red : null
-            : null;
+          const startArrow = startArrows[`${cell.x},${cell.y}`];
           return (
-            <div key={`${cell.x}-${cell.y}`} className={`relative flex items-center justify-center border-[0.5px] border-black/[0.06] ${
-              color ? "" : lane ? "" : cell.inCross ? "bg-[#FFFDF5]" : "bg-[#17271F]"
-            }`} style={{ backgroundColor: color ? `${color.main}35` : lane ? `${lane.main}55` : centralColor ? centralColor.main : undefined }}>
-              {cell.laneColor && <span className="h-[44%] w-[44%] rounded-[22%] border border-white/60 shadow-sm" style={{ backgroundColor: lane?.main }} />}
-              {cell.safe && !showPawn && <span className="absolute z-10 text-[9px] text-amber-500 sm:text-xs">✦</span>}
-              {isToken && <span className="absolute z-10 h-[82%] w-[82%] rounded-full border border-white/80 bg-[#FBF8EF] shadow-inner" />}
-              {showPawn && pawnColor && <span className={`relative z-20 flex h-[58%] w-[58%] items-center justify-center rounded-full border-[1.5px] border-white text-[7px] font-black text-white shadow-md sm:text-[9px] ${tokenMoved ? "ring-2 ring-white ring-offset-1 ring-offset-[#14241E]" : ""}`} style={{ backgroundColor: COLORS[pawnColor].main, boxShadow: `0 1px 6px ${COLORS[pawnColor].deep}99` }}>{tokenMoved ? movesMade : cell.token!.index + 1}</span>}
-              {cell.center && cell.x === 7 && cell.y === 7 && <div className="absolute z-20 flex h-full w-full items-center justify-center"><div className="flex h-[70%] w-[70%] rotate-45 items-center justify-center border-2 border-[#E7CB7D] bg-gradient-to-br from-[#F8E7A3] to-[#A57B29] shadow-lg"><span className="-rotate-45 text-[8px] font-black text-[#493913] sm:text-xs">✦</span></div></div>}
+            <div key={`${cell.x}-${cell.y}`} className={`relative flex items-center justify-center border border-black/[0.13] ${
+              color ? "" : lane ? "bg-[#F5F0DF]" : cell.inCross ? "bg-[#F8F4E8]" : "bg-[#14241E]"
+            }`} style={{ backgroundColor: color ? `${color.main}D9` : lane ? `${lane.main}B8` : undefined }}>
+              {color && <span className="pointer-events-none absolute inset-[8%] border border-[#F6D98B]/25" />}
+              {cell.laneColor && <span className="h-[47%] w-[47%] rounded-[18%] border border-[#7D6840]/35 bg-[#FDF8E9] shadow-[inset_0_1px_2px_rgba(0,0,0,.12)]" />}
+              {cell.safe && !showPawn && <span className="absolute z-10 text-[9px] text-[#A47A2D] drop-shadow-sm sm:text-xs">✦</span>}
+              {startArrow && <span className="absolute z-10 text-[11px] font-black drop-shadow sm:text-base" style={{ color: COLORS[startArrow.color].deep }}>{startArrow.arrow}</span>}
+              {isToken && <span className="absolute z-10 h-[86%] w-[86%] rounded-full border border-[#B99148] bg-[#F8F0D8] shadow-[inset_0_2px_4px_rgba(100,67,21,.25)]" />}
+              {showPawn && pawnColor && <span className={`relative z-20 flex h-[64%] w-[64%] items-center justify-center rounded-full border-[1.5px] border-[#FFF0B5] text-[8px] font-black text-[#FFE9A1] shadow-[0_2px_5px_rgba(0,0,0,.6),inset_0_1px_2px_rgba(255,255,255,.45)] sm:text-[10px] ${tokenMoved ? "ring-2 ring-white ring-offset-1 ring-offset-[#14241E]" : ""}`} style={{ background: `radial-gradient(circle at 34% 25%, ${COLORS[pawnColor].main}, ${COLORS[pawnColor].deep} 76%)`, boxShadow: `0 2px 5px #0009, 0 0 6px ${COLORS[pawnColor].main}88` }}>{tokenMoved ? "✦" : "♛"}</span>}
             </div>
           );
         })}
+        {([ [1, 1, "green"], [10, 1, "yellow"], [1, 10, "red"], [10, 10, "blue"] ] as Array<[number, number, LudoColor]>).map(([x, y, color]) => (
+          <div key={`home-${color}`} className="absolute z-10 m-[7%] rounded-[18%] border-[2px] border-[#E5C87A] bg-[#F8F0D8] shadow-[inset_0_0_0_2px_#fff8,inset_0_0_10px_#8d682c55,0_1px_5px_#0007]" style={{ gridColumn: `${x + 1} / span 4`, gridRow: `${y + 1} / span 4` }}>
+            <div className="flex h-full w-full items-center justify-center rounded-[15%] border border-[#9E793C]/55 bg-[radial-gradient(circle,#fff9e9_0%,#eee1bd_100%)]"><span className="text-[8px] font-black text-[#967333]/35 sm:text-xs">✧</span></div>
+          </div>
+        ))}
+        <div className="absolute z-30 overflow-hidden border-2 border-[#F2D486] shadow-[0_2px_10px_#0008]" style={{ gridColumn: "7 / span 3", gridRow: "7 / span 3" }}>
+          <span className="absolute inset-0 border border-white/75" />
+          <span className="absolute inset-0" style={{ clipPath: "polygon(0 0,100% 0,50% 50%)", background: `linear-gradient(135deg, ${COLORS.green.main}, ${COLORS.green.deep})` }} />
+          <span className="absolute inset-0" style={{ clipPath: "polygon(100% 0,100% 100%,50% 50%)", background: `linear-gradient(135deg, ${COLORS.yellow.main}, ${COLORS.yellow.deep})` }} />
+          <span className="absolute inset-0" style={{ clipPath: "polygon(100% 100%,0 100%,50% 50%)", background: `linear-gradient(135deg, ${COLORS.blue.main}, ${COLORS.blue.deep})` }} />
+          <span className="absolute inset-0" style={{ clipPath: "polygon(0 100%,0 0,50% 50%)", background: `linear-gradient(135deg, ${COLORS.red.main}, ${COLORS.red.deep})` }} />
+          <div className="absolute left-1/2 top-1/2 flex h-[30%] w-[30%] -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#F8E09A] bg-gradient-to-br from-[#FFE9A2] via-[#D8B45C] to-[#89601E] text-[9px] text-[#694B16] shadow-[0_2px_8px_#0009] sm:text-sm">♛</div>
+        </div>
       </div>
     </div>
   );
@@ -243,6 +262,24 @@ function SeatCard({ player, index, isTurn }: { player?: LudoPlayer; index: numbe
       </div>
       {player && <span className="text-[9px] font-bold text-emerald-300">READY</span>}
       {!player && <span className="rounded-full bg-white/[0.06] px-2 py-1 text-[8px] font-black uppercase tracking-wider text-slate-400">Seat {index + 1}</span>}
+    </div>
+  );
+}
+
+
+function GamePlayerBadge({ player, isTurn }: { player: LudoPlayer; isTurn: boolean }) {
+  const color = COLORS[player.color];
+  return (
+    <div className={`relative flex min-w-0 items-center gap-2 rounded-[1rem] border px-2 py-2 shadow-[0_7px_18px_#0007] transition sm:gap-3 sm:px-3 ${isTurn ? "border-[#F7D66F] ring-1 ring-[#F7D66F]/60 shadow-[0_0_20px_#F4C85B44]" : "border-white/15"}`} style={{ background: `linear-gradient(135deg, ${color.deep}E8, ${color.main}CC)` }}>
+      <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#F1D48A] bg-gradient-to-br from-[#F5D09A] via-[#A66B48] to-[#422B22] text-xs font-black text-white shadow-md sm:h-11 sm:w-11 sm:text-sm">
+        {player.name.slice(0, 1).toUpperCase()}
+        <span className="absolute -bottom-1 -right-1 h-3 w-3 rounded-full border-2 border-[#183326]" style={{ background: color.main }} />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1 truncate text-[11px] font-black leading-tight text-white sm:text-sm">{player.name}{player.isYou && <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[7px] uppercase tracking-wide text-white">You</span>}</div>
+        <div className="mt-1 flex items-center gap-1.5"><span className="rounded-full border border-white/25 bg-black/20 px-2 py-0.5 text-[8px] font-black text-white/90">0/4</span>{isTurn && <span className="rounded-full bg-[#FFE58D] px-1.5 py-0.5 text-[8px] font-black text-[#352608]">8s</span>}</div>
+      </div>
+      <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/60 shadow" style={{ backgroundColor: color.main }} />
     </div>
   );
 }
@@ -339,7 +376,7 @@ export function LudoGame() {
     setDie(null);
     setRollsLeft(0);
     setMovesMade(0);
-    setActiveColor("green");
+    setActiveColor(currentRoom.players.find((player) => player.isYou)?.color ?? currentRoom.players[0]?.color ?? "green");
   };
 
   const rollDice = () => {
@@ -367,6 +404,8 @@ export function LudoGame() {
   const activeRoom = currentRoom;
   const roomSeats = activeRoom ? Array.from({ length: activeRoom.maxPlayers }, (_, index) => activeRoom.players[index]) : [];
   const turnPlayer = activeRoom?.players.find((player) => player.color === activeColor) ?? activeRoom?.players[0];
+  const previewNames: Record<LudoColor, string> = { green: "Selam", yellow: "Yonas", red: "Bekele", blue: "Eden" };
+  const gamePlayers = activeRoom ? COLOR_ORDER.map((color) => activeRoom.players.find((player) => player.color === color) ?? { name: previewNames[color], color, online: true }) : [];
 
   return (
     <div className="mx-auto max-w-[1500px] space-y-5 pb-2">
@@ -457,22 +496,66 @@ export function LudoGame() {
       )}
 
       {screen === "game" && activeRoom && (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3"><button onClick={() => setScreen("room")} className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-white/[0.06]"><ArrowLeft className="h-4 w-4" />Room details</button><div className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1.5 text-[9px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-200"><FlagMark className="h-3.5 w-3" />Ethiopian Ludo · Preview round</div><button onClick={leaveRoom} className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-bold text-rose-600 hover:bg-rose-100 dark:text-rose-300 dark:hover:bg-rose-500/10"><DoorOpen className="h-4 w-4" />Leave</button></div>
-          <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
-            <div className="rounded-[1.5rem] border border-[#F5C84B]/20 bg-[#0A1510] p-3 text-white shadow-2xl sm:p-5">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><div className="text-[9px] font-black uppercase tracking-[.2em] text-emerald-300">{activeRoom.name} <span className="mx-1 text-slate-600">/</span> {activeRoom.id}</div><h2 className="mt-1 text-lg font-black">The board is yours</h2></div><div className="flex items-center gap-1.5">{activeRoom.players.map((player) => <PlayerAvatar key={player.name} player={player} size="small" />)}<span className="ml-1 text-[9px] text-slate-500">{activeRoom.players.length}/{activeRoom.maxPlayers}</span></div></div>
-              <LudoBoard movesMade={movesMade} activeColor={activeColor} />
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-2 text-[9px] text-slate-400"><span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />Your move is local-only preview</span><span>Roll a six to leave home · First to center wins</span></div>
+        <section className="mx-auto w-full max-w-[1100px] overflow-hidden rounded-[1.4rem] border border-[#D5B35F]/50 bg-[#061610] text-white shadow-[0_26px_85px_rgba(0,0,0,.56)] sm:rounded-[1.8rem]">
+          <div className="relative flex flex-wrap items-center justify-between gap-2 border-b border-[#D7B957]/35 bg-[#071A15] px-3 py-2.5 sm:px-5 sm:py-3">
+            <div className="flex items-center gap-2 rounded-full border border-[#CFB562]/25 bg-black/25 px-2 py-1"><div className="flex h-8 w-8 items-center justify-center rounded-full border border-[#D6B75F] bg-gradient-to-br from-[#EED193] via-[#754632] to-[#302017] text-[10px] font-black text-white">B</div><span className="text-[10px] font-black text-[#F5D987] sm:text-xs">1,250.00 ETB</span><span className="rounded-full bg-[#D4A941] px-1.5 py-0.5 text-[7px] font-black text-[#271C09]">DEMO</span></div>
+            <div className="order-3 w-full text-center sm:order-2 sm:w-auto"><span className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#F5D984] bg-gradient-to-b from-[#8B2B23] to-[#481613] px-4 py-1.5 text-[10px] font-black tracking-wide text-[#FFE69B] shadow-[0_0_18px_#E9B54744,inset_0_1px_3px_#FFD67866] sm:px-6 sm:text-sm"><span className="text-[#FFE89D]">♛</span> PRIZE POOL: 380 ETB</span></div>
+            <div className="ml-auto flex items-center gap-1 sm:order-3">
+              <button onClick={() => showNotice("Sound settings are part of the design preview.")} aria-label="Sound settings" className="rounded-full p-2 text-[#E5CE8A] transition hover:bg-white/10"><Volume2 className="h-4 w-4 sm:h-5 sm:w-5" /></button>
+              <button onClick={() => showNotice("Table settings will be available in the connected game.")} aria-label="Table settings" className="rounded-full p-2 text-[#E5CE8A] transition hover:bg-white/10"><Settings className="h-4 w-4 sm:h-5 sm:w-5" /></button>
+              <button onClick={() => showNotice("Tap Roll Dice, then Move Token. A six brings a pawn out of home.")} aria-label="How to play" className="rounded-full p-2 text-[#E5CE8A] transition hover:bg-white/10"><CircleHelp className="h-4 w-4 sm:h-5 sm:w-5" /></button>
             </div>
-            <aside className="space-y-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#101813]"><div className="flex items-center justify-between"><div><div className="text-[9px] font-black uppercase tracking-wider text-slate-500">Current turn</div><div className="mt-1 flex items-center gap-2 text-sm font-black text-slate-900 dark:text-white"><span className="h-3 w-3 rounded-full" style={{ backgroundColor: COLORS[turnPlayer?.color ?? activeColor].main }} />{turnPlayer?.name ?? "You"}</div></div><span className="rounded-lg bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-300"><Users className="h-4 w-4" /></span></div>
-                <div className="mt-4 flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-white/[0.08] dark:bg-black/20"><div className={`flex h-14 w-14 items-center justify-center rounded-xl border text-2xl font-black shadow-inner ${die ? "rotate-3 border-amber-300 bg-white text-slate-900" : "border-slate-200 bg-white text-slate-300 dark:border-white/10 dark:bg-[#17221B] dark:text-slate-600"}`}>{die ?? "?"}</div><div className="min-w-0 flex-1"><div className="text-xs font-black text-slate-900 dark:text-white">{die ? (rollsLeft > 0 ? "Choose a token" : "Roll again") : "Ready to roll?"}</div><p className="mt-1 text-[9px] leading-4 text-slate-500">{die === 6 ? "A six earns one extra roll." : "Dice behavior will be server-authoritative in multiplayer."}</p></div></div>
-                <div className="mt-3 grid grid-cols-2 gap-2"><button onClick={rollDice} className="flex items-center justify-center gap-2 rounded-lg bg-[#078930] py-3 text-[10px] font-black text-white transition hover:bg-emerald-600"><Dices className="h-4 w-4" />Roll dice</button><button onClick={moveToken} disabled={!rollsLeft} className="flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#FCDD09] to-[#E5AD1B] py-3 text-[10px] font-black text-[#17180E] transition enabled:hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-40"><ArrowRight className="h-4 w-4" />Move pawn</button></div>
+          </div>
+
+          <div className="relative overflow-hidden bg-[radial-gradient(ellipse_at_50%_38%,#17372a_0%,#0c2119_48%,#071610_100%)] px-3 pb-4 pt-4 sm:px-6 sm:pb-5 sm:pt-5">
+            <div className="pointer-events-none absolute inset-y-0 left-0 w-5 border-x border-[#D7B957]/15 bg-[repeating-linear-gradient(45deg,transparent_0_5px,#d7b95710_5px_7px)] sm:w-8" />
+            <div className="pointer-events-none absolute inset-y-0 right-0 w-5 border-x border-[#D7B957]/15 bg-[repeating-linear-gradient(-45deg,transparent_0_5px,#d7b95710_5px_7px)] sm:w-8" />
+            <div className="relative mx-auto max-w-[760px]">
+              <div className="mb-4 flex flex-col items-center text-center sm:mb-5">
+                <div className="flex items-center gap-2 text-[8px] font-black uppercase tracking-[.34em] text-[#E2C771] sm:text-[9px]"><span className="h-px w-8 bg-gradient-to-r from-transparent to-[#E2C771] sm:w-12" />ETHIOPIAN FRIENDS TABLE<span className="h-px w-8 bg-gradient-to-l from-transparent to-[#E2C771] sm:w-12" /></div>
+                <h1 className="relative mt-1 text-3xl font-black uppercase leading-none tracking-[.035em] text-[#FFE9A0] [text-shadow:0_2px_0_#80491d,0_4px_0_#542718,0_7px_16px_#000] sm:text-5xl">Addis Ludo</h1>
+                <div className="mt-2 h-[2px] w-40 bg-gradient-to-r from-transparent via-[#D9B959] to-transparent sm:w-56" />
+                <div className="mt-1 text-[8px] font-semibold tracking-[.22em] text-[#B9A56C]">{activeRoom.name} · {activeRoom.id}</div>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#101813]"><div className="mb-3 flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white"><Users className="h-4 w-4 text-emerald-500" />Seats</div><div className="space-y-2">{roomSeats.map((player, index) => <SeatCard key={`game-seat-${index}`} player={player} index={index} isTurn={player?.color === activeColor} />)}</div></div>
-              <div className="rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-3 text-[9px] leading-4 text-amber-900 dark:text-amber-100"><ShieldCheck className="mb-1 h-3.5 w-3.5 text-amber-500" />This is a board preview, not a connected online match.</div>
-            </aside>
+
+              <div className="mb-3 grid grid-cols-2 gap-2.5 sm:mb-4 sm:gap-4">
+                <GamePlayerBadge player={gamePlayers[0]} isTurn={activeColor === "green"} />
+                <GamePlayerBadge player={gamePlayers[1]} isTurn={activeColor === "yellow"} />
+              </div>
+
+              <LudoBoard movesMade={movesMade} activeColor={activeColor} />
+
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:mt-4 sm:gap-4">
+                <GamePlayerBadge player={gamePlayers[2]} isTurn={activeColor === "red"} />
+                <GamePlayerBadge player={gamePlayers[3]} isTurn={activeColor === "blue"} />
+              </div>
+            </div>
+          </div>
+
+          <div className="border-t border-[#D7B957]/35 bg-[#071711] px-3 py-3 sm:px-5 sm:py-4">
+            <div className="mx-auto flex max-w-[760px] flex-wrap items-center justify-between gap-2 sm:gap-4">
+              <div className="order-2 flex items-center gap-1 sm:order-1">
+                <button onClick={() => showNotice("Chat is a visual preview. Live messages will be connected later.")} aria-label="Open chat" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8C98D]/25 bg-[#152821] text-[#EBD99C] shadow-md transition hover:-translate-y-0.5 hover:bg-[#21382d]"><MessageCircle className="h-4 w-4" /></button>
+                <button onClick={() => showNotice("👋 Wave sent in the local preview.")} aria-label="Wave" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8C98D]/25 bg-[#152821] text-lg shadow-md transition hover:-translate-y-0.5 hover:bg-[#21382d]">👋</button>
+                <button onClick={() => showNotice("🔥 Reaction sent in the local preview.")} aria-label="Fire reaction" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8C98D]/25 bg-[#152821] text-lg shadow-md transition hover:-translate-y-0.5 hover:bg-[#21382d]">🔥</button>
+                <button onClick={() => showNotice("😂 Reaction sent in the local preview.")} aria-label="Laugh reaction" className="flex h-10 w-10 items-center justify-center rounded-xl border border-[#D8C98D]/25 bg-[#152821] text-lg shadow-md transition hover:-translate-y-0.5 hover:bg-[#21382d]">😂</button>
+              </div>
+
+              <div className="order-1 flex w-full items-center justify-center gap-3 sm:order-2 sm:w-auto sm:flex-1">
+                <button onClick={() => rollsLeft > 0 ? moveToken() : rollDice()} className="group inline-flex min-w-[190px] items-center justify-center gap-2 rounded-xl border-2 border-[#FFF0A3] bg-gradient-to-b from-[#FFE993] via-[#E4B849] to-[#A97925] px-5 py-3 text-[12px] font-black uppercase tracking-wide text-[#38260A] shadow-[0_4px_0_#64491c,0_0_22px_#EAC15D66] transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0.5 sm:min-w-[230px] sm:py-3.5 sm:text-sm">
+                  {rollsLeft > 0 ? <Hand className="h-4 w-4" /> : <Dices className="h-4 w-4" />}{rollsLeft > 0 ? "Move Token" : "Roll Dice"}<span className="text-lg leading-none">⚄</span>
+                </button>
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border-2 border-[#E3D2A0] bg-gradient-to-br from-white to-[#D9D0BA] text-2xl font-black text-[#243326] shadow-[0_3px_0_#69583A]">{die ?? "⚄"}</div>
+              </div>
+
+              <div className="order-3 flex items-center gap-2 text-[8px] font-black uppercase tracking-wide text-[#C9B97F] sm:ml-auto">
+                <span className="text-center leading-3">Auto roll<br /><span className="font-normal normal-case tracking-normal text-[#857B5C]">preview</span></span>
+                <button onClick={() => showNotice("Auto roll is a preview-only control.")} aria-label="Toggle auto roll" className="relative h-5 w-10 rounded-full border border-[#A08D54] bg-[#17291F] p-0.5"><span className="block h-3.5 w-3.5 rounded-full bg-gradient-to-b from-[#F5DA88] to-[#BB8B30] shadow" /></button>
+                <span className="mx-1 hidden h-8 w-px bg-[#D7B957]/25 sm:block" />
+                <button onClick={leaveRoom} className="rounded-lg border border-[#D8C98D]/35 bg-[#17251F] px-3 py-2.5 text-[9px] font-black uppercase text-[#E6D7A4] shadow transition hover:border-rose-300/60 hover:text-white sm:px-4 sm:text-[10px]">Leave Table</button>
+              </div>
+            </div>
+            <div className="mx-auto mt-3 flex max-w-[760px] items-center justify-center gap-2 border-t border-[#D7B957]/15 pt-2 text-center text-[8px] font-bold uppercase tracking-[.1em] text-[#9C9066] sm:text-[9px]">Practice table · 4 players · local preview · no real-money play</div>
           </div>
         </section>
       )}

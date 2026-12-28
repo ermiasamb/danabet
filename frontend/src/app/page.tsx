@@ -369,31 +369,31 @@ export default function DanabetHome() {
   return (
     <div className="min-h-screen flex flex-col pb-24 md:pb-10">
       {/* Fixed casino navigation rail */}
-      <aside className={`hidden md:flex fixed inset-y-0 left-0 z-50 flex-col overflow-y-auto bg-slate-50 dark:bg-[#171d37] border-r border-slate-200 dark:border-white/[0.06] transition-[width] duration-200 ${sidebarCollapsed ? "w-20" : "w-64"}`}>
-        <div className="border-b border-slate-200 dark:border-white/[0.06]">
-          <div className="flex h-16 items-center gap-2 border-b border-slate-200 px-2 dark:border-white/[0.06]">
-            <button onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label="Toggle sidebar" title="Toggle sidebar" className="flex h-10 w-10 shrink-0 items-center justify-center text-slate-700 hover:bg-slate-200 dark:text-slate-200 dark:hover:bg-white/5"><Menu className="w-5 h-5" /></button>
-            <button onClick={() => setTab("home")} aria-label="Danabet home" className={`flex min-w-0 flex-1 items-center gap-2 px-2 py-2 text-left hover:bg-slate-200 dark:hover:bg-white/[0.04] ${sidebarCollapsed ? "justify-center" : ""}`}>
-              <WingedGoldCrest className="h-7 w-9 shrink-0" />
-              {!sidebarCollapsed && <span className="truncate text-sm font-black tracking-[0.15em] text-slate-900 dark:text-white">DANABET</span>}
+      <aside className={`hidden md:flex fixed inset-y-0 left-0 z-50 flex-col overflow-y-auto border-r border-[#B99653]/30 bg-[#0A0F1A] text-[#C7C0B1] shadow-[8px_0_28px_rgba(0,0,0,.28)] transition-[width] duration-200 ${sidebarCollapsed ? "w-16" : "w-44"}`}>
+        <div className="border-b border-[#B99653]/20">
+          <div className="flex h-12 items-center gap-1 border-b border-[#B99653]/25 px-2">
+            <button onClick={() => setSidebarCollapsed((collapsed) => !collapsed)} aria-label="Toggle sidebar" title="Toggle sidebar" className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-[#A89563] transition hover:bg-white/[0.06] hover:text-[#F3D78B]"><Menu className="w-5 h-5" /></button>
+            <button onClick={() => setTab("home")} aria-label="Danabet home" className={`flex min-w-0 flex-1 items-center gap-1.5 rounded px-1.5 py-1 text-left transition hover:bg-white/[0.05] ${sidebarCollapsed ? "justify-center" : ""}`}>
+              <WingedGoldCrest className="h-6 w-7 shrink-0" />
+              {!sidebarCollapsed && <span className="truncate text-[10px] font-black tracking-[0.12em] text-[#E7D6A5]">DANABET</span>}
             </button>
           </div>
-          {!sidebarCollapsed && <div className="mx-2 mb-3 flex items-center justify-between bg-slate-200 dark:bg-[#202744] px-3 py-2.5">
-            <div><div className="text-sm font-black text-slate-900 dark:text-white">Weekly Raffle</div><div className="text-[10px] font-bold text-amber-700 dark:text-amber-300">PLAY &amp; WIN ETB</div></div>
-            <Gift className="w-5 h-5 text-amber-300" />
+          {!sidebarCollapsed && <div className="mx-2 mb-2 flex items-center justify-between rounded border border-[#B99653]/25 bg-gradient-to-r from-[#171927] to-[#201b18] px-2 py-2">
+            <div><div className="text-[10px] font-black text-[#E8D69D]">Weekly Raffle</div><div className="text-[8px] font-bold tracking-wide text-[#B99A50]">PLAY &amp; WIN ETB</div></div>
+            <Gift className="h-4 w-4 text-[#D8B65A]" />
           </div>}
         </div>
-        <div className="flex-1 p-2 text-sm">
+        <div className="flex-1 p-1.5 text-sm">
           {[
             { label: "Home", icon: <Sparkles className="w-4 h-4" />, action: () => setTab("home"), id: "home" },
             { label: "Favorites", icon: <span className="text-base">☆</span>, action: () => { setTab("home"); window.setTimeout(() => document.getElementById("home-favorites")?.scrollIntoView({ behavior: "smooth" }), 80); }, id: "favorites" },
             { label: "Recently Played", icon: <span className="text-base">◷</span>, action: () => { setTab("home"); window.setTimeout(() => document.getElementById("home-games")?.scrollIntoView({ behavior: "smooth" }), 80); }, id: "recent" },
             { label: "New Releases", icon: <Sparkles className="w-4 h-4" />, action: () => { setTab("home"); window.setTimeout(() => document.getElementById("home-games")?.scrollIntoView({ behavior: "smooth" }), 80); }, id: "new" },
           ].map((item) => <button key={item.id} onClick={item.action} title={sidebarCollapsed ? item.label : undefined}
-            className={`mb-1 flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] font-semibold transition ${tab === item.id ? "bg-[#273456] text-sky-200" : "text-slate-700 hover:bg-slate-200 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-white"} ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
+            className={`mb-0.5 flex w-full items-center gap-2 rounded-sm border-l-2 px-2 py-2 text-left text-[11px] font-medium transition ${tab === item.id ? "border-[#E2BC5B] bg-[#C19A3A]/10 text-[#F0D78B]" : "border-transparent text-[#AAA394] hover:border-[#A98842]/70 hover:bg-white/[0.035] hover:text-[#F1DEAA]"} ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
             <span className="flex w-5 justify-center text-slate-400">{item.icon}</span>{!sidebarCollapsed && item.label}
           </button>)}
-          {!sidebarCollapsed && <div className="mt-4 mb-2 flex items-center justify-between border-t border-slate-200 px-3 pt-4 text-[11px] font-black uppercase tracking-wider text-slate-500 dark:border-white/[0.06] dark:text-slate-400"><span>Casino</span><ChevronDown className="w-3.5 h-3.5" /></div>}
+          {!sidebarCollapsed && <div className="mt-3 mb-1 flex items-center justify-between border-t border-[#B99653]/20 px-2 pt-3 text-[9px] font-black uppercase tracking-[.15em] text-[#9B8B65]"><span>Casino</span><ChevronDown className="w-3.5 h-3.5" /></div>}
           {([
             { id: "bingo" as const, label: "Live Bingo", icon: <BingoBallNavIcon className="w-5 h-5" /> },
             { id: "slot" as const, label: "Slots", icon: <Slot777NavIcon className="w-5 h-5" /> },
@@ -404,29 +404,29 @@ export default function DanabetHome() {
             { id: "lucky50" as const, label: "Lucky 50", icon: <Lucky50NavIcon className="w-5 h-5" /> },
             { id: "ludo" as const, label: "Ludo Habesha", icon: <Dices className="w-5 h-5 text-[#FCDD09]" /> },
           ]).map((item) => <button key={item.id} onClick={() => setTab(item.id)} title={sidebarCollapsed ? item.label : undefined}
-            className={`mb-1 flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] font-semibold transition ${tab === item.id ? "bg-[#273456] text-sky-200" : "text-slate-700 hover:bg-slate-200 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-white"} ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
+            className={`mb-0.5 flex w-full items-center gap-2 rounded-sm border-l-2 px-2 py-2 text-left text-[11px] font-medium transition ${tab === item.id ? "border-[#E2BC5B] bg-[#C19A3A]/10 text-[#F0D78B]" : "border-transparent text-[#AAA394] hover:border-[#A98842]/70 hover:bg-white/[0.035] hover:text-[#F1DEAA]"} ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
             <span className="flex w-5 justify-center">{item.icon}</span>{!sidebarCollapsed && item.label}
           </button>)}
           <button onClick={() => setPromoOpen(true)} title={sidebarCollapsed ? "Promotions" : undefined}
-            className={`mt-3 flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] font-semibold text-slate-700 hover:bg-slate-200 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-white ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
-            <Gift className="w-5 h-5 text-amber-300" />{!sidebarCollapsed && "Promotions"}
+            className={`mt-2 flex w-full items-center gap-2 rounded-sm border-l-2 border-transparent px-2 py-2 text-left text-[11px] font-medium text-[#AAA394] transition hover:border-[#A98842]/70 hover:bg-white/[0.035] hover:text-[#F1DEAA] ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
+            <Gift className="h-4 w-4 text-[#D8B65A]" />{!sidebarCollapsed && "Promotions"}
           </button>
         </div>
-        <div className="border-t border-slate-200 p-3 dark:border-white/[0.06]">
+        <div className="border-t border-[#B99653]/25 p-2">
           <button onClick={() => token ? setTab("account") : setAuthModalOpen(true)} title={sidebarCollapsed ? (token ? "Account" : "Sign in") : undefined}
-            className={`flex w-full items-center gap-3 bg-slate-200 dark:bg-[#202744] px-3 py-2.5 text-left text-xs font-bold text-slate-900 hover:bg-slate-300 dark:text-white dark:hover:bg-[#293352] ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
-            <UserIcon className="w-4 h-4 text-sky-300" />{!sidebarCollapsed && (token ? user?.phone ?? "My Account" : "Sign in / Register")}
+            className={`flex w-full items-center gap-2 rounded border border-[#B99653]/20 bg-[#151a24] px-2 py-2 text-left text-[10px] font-bold text-[#D4C79F] transition hover:bg-[#1D2430] ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
+            <UserIcon className="h-4 w-4 text-[#D8B65A]" />{!sidebarCollapsed && (token ? user?.phone ?? "My Account" : "Sign in / Register")}
           </button>
         </div>
       </aside>
 
       {/* Casino header and account controls */}
-      <header className={`sticky top-0 z-40 w-full px-0 pt-0 pb-0 bg-white/95 dark:bg-[#171d37]/95 backdrop-blur-md ${sidebarCollapsed ? "md:ml-20 md:w-[calc(100%-5rem)]" : "md:ml-64 md:w-[calc(100%-16rem)]"}`}>
+      <header className={`sticky top-0 z-40 w-full px-0 pt-0 pb-0 bg-[#080D17]/95 backdrop-blur-md ${sidebarCollapsed ? "md:ml-16 md:w-[calc(100%-4rem)]" : "md:ml-44 md:w-[calc(100%-11rem)]"}`}>
         <div className="w-full">
-          <div className="relative w-full border-0 border-b border-white/[0.08] rounded-none bg-gradient-to-r from-slate-50/98 via-white/98 to-slate-50/98 dark:from-[#0B101E]/98 dark:via-[#12182B]/98 dark:to-[#0B101E]/98 shadow-[0_8px_24px_rgba(0,0,0,0.35)] backdrop-blur-2xl">
+          <div className="relative w-full border-0 border-b border-[#B99653]/45 rounded-none bg-gradient-to-r from-[#080D17] via-[#101623] to-[#080D17] shadow-[0_7px_22px_rgba(0,0,0,.42)] backdrop-blur-2xl">
 
             {/* Top Primary Row: Brand Left + Action & Account Cluster Right (Zero Overflow) */}
-            <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-2">
+            <div className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1.5">
               {/* Brand Emblem: Floating Winged Crest + DANABET Wordmark */}
               <button
                 onClick={() => {
@@ -460,7 +460,7 @@ export default function DanabetHome() {
                   onClick={toggleLocale}
                   title="Switch Language (English / Amharic)"
                   aria-label="Switch Language"
-                  className="hidden sm:flex h-8 sm:h-9 px-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-[10px] font-black text-slate-200 items-center gap-1 transition active:scale-95"
+                  className="hidden sm:flex h-7 px-2 rounded border border-[#B99653]/25 bg-white/[0.025] text-[9px] font-black text-[#D9CEA8] items-center gap-1 transition hover:bg-white/[0.08] active:scale-95"
                 >
                   {locale === "en" ? <FlagUS className="w-4 h-3" /> : <FlagET className="w-4 h-3" />}
                   <span>{locale === "en" ? "EN" : "አማ"}</span>
@@ -470,7 +470,7 @@ export default function DanabetHome() {
                   onClick={() => applyTheme(theme === "dark" ? "light" : "dark")}
                   title={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
                   aria-label={theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme"}
-                  className="hidden sm:flex h-8 sm:h-9 w-8 sm:w-9 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/10 text-slate-200 items-center justify-center transition active:scale-95"
+                  className="hidden sm:flex h-7 w-7 rounded border border-[#B99653]/25 bg-white/[0.025] text-[#D9CEA8] items-center justify-center transition hover:bg-white/[0.08] active:scale-95"
                 >
                   {theme === "dark" ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 text-sky-300" />}
                 </button>
@@ -484,7 +484,7 @@ export default function DanabetHome() {
                   }}
                   title={musicOn ? "Dynamic Music ON (Click to Mute)" : "Dynamic Music OFF (Click to Play)"}
                   aria-label={musicOn ? "Mute background music" : "Play background music"}
-                  className={`h-8 sm:h-9 px-2 sm:px-2.5 rounded-xl border flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] ${
+                  className={`h-7 px-2 rounded border flex items-center gap-1.5 text-[9px] font-black uppercase tracking-wider transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B82E] ${
                     musicOn
                       ? "bg-amber-400/15 border-[#F5B82E]/50 text-[#F5B82E] hover:bg-amber-400/25"
                       : "bg-white/[0.04] border-white/10 text-slate-400 hover:text-white"
@@ -507,7 +507,7 @@ export default function DanabetHome() {
                     onClick={() => { setMoreOpen(false); setMobileMenuOpen(false); if (token && user) setTab("account"); else { setAuthMode("login"); setAuthModalOpen(true); } }}
                     title="My Account"
                     aria-label="My Account"
-                    className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 transition hover:bg-white/[0.1] active:scale-95 sm:w-auto sm:px-2.5"
+                    className="flex h-7 w-7 items-center justify-center gap-1.5 rounded border border-[#B99653]/35 bg-[#111722] text-[#D8C58E] transition hover:bg-[#1B2230] active:scale-95 sm:w-auto sm:px-2.5"
                   >
                     <UserIcon className="h-4 w-4 shrink-0" /><span className="hidden text-[10px] font-black sm:inline">ACCOUNT</span>
                   </button>
@@ -515,7 +515,7 @@ export default function DanabetHome() {
                     onClick={() => { setMoreOpen(false); setMobileMenuOpen(false); if (token && user) setTab("wallet"); else { setAuthMode("login"); setAuthModalOpen(true); } }}
                     title="Deposit ETB"
                     aria-label="Deposit ETB"
-                    className="flex h-9 w-9 items-center justify-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] text-slate-200 transition hover:bg-white/[0.1] active:scale-95 sm:w-auto sm:px-2.5"
+                    className="flex h-7 w-7 items-center justify-center gap-1.5 rounded border border-[#D2AE56]/55 bg-gradient-to-b from-[#765C2E] to-[#3D301F] text-[#FFF0B5] shadow-[inset_0_1px_0_#fff5] transition hover:brightness-110 active:scale-95 sm:w-auto sm:px-2.5"
                   >
                     <WalletPlusDepositIcon className="h-4 w-5 shrink-0" /><span className="hidden text-[10px] font-black sm:inline">DEPOSIT</span>
                   </button>
@@ -526,20 +526,19 @@ export default function DanabetHome() {
                   onClick={() => setMobileMenuOpen((v) => !v)}
                   aria-expanded={mobileMenuOpen}
                   aria-label={mobileMenuOpen ? "Close game menu" : "Open game menu"}
-                  className="md:hidden h-8 w-8 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-amber-300 flex items-center justify-center transition active:scale-95"
+                  className="md:hidden h-7 w-7 rounded border border-[#B99653]/35 bg-[#121824] text-[#E7CA77] flex items-center justify-center transition hover:bg-white/[0.08] active:scale-95"
                 >
                   {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
                 </button>
               </div>
             </div>
-
-
+            <div className="pointer-events-none absolute bottom-0 left-1/2 h-[5px] w-16 -translate-x-1/2 border-x border-b border-[#D8BD70]/70 [clip-path:polygon(0_0,100%_0,82%_100%,18%_100%)]" />
           </div>
         </div>
       </header>
-      {mobileMenuOpen && <div className="md:hidden fixed inset-x-0 top-[58px] z-40 border-b border-slate-200 bg-white p-3 shadow-2xl dark:border-white/10 dark:bg-[#171d37]">
-        <div className="grid grid-cols-2 gap-2">{navItems.map((item) => <button key={item.id} onClick={() => { setTab(item.id); setMobileMenuOpen(false); }} className="flex items-center gap-2 bg-slate-100 px-3 py-3 text-left text-xs font-bold text-slate-800 dark:bg-[#222b49] dark:text-white">{item.icon}{item.label}</button>)}
-          {([['bingo', 'Live Bingo'], ['slot', 'Slots'], ['hilo', 'Hi-Lo'], ['lucky50', 'Lucky 50'], ['ludo', 'Ludo Habesha']] as Array<[Tab, string]>).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setMobileMenuOpen(false); }} className="bg-slate-100 px-3 py-3 text-left text-xs font-bold text-slate-800 dark:bg-[#222b49] dark:text-white">{label}</button>)}
+      {mobileMenuOpen && <div className="md:hidden fixed inset-x-0 top-[44px] z-40 border-b border-[#B99653]/35 bg-[#0C111B] p-3 shadow-2xl">
+        <div className="grid grid-cols-2 gap-2">{navItems.map((item) => <button key={item.id} onClick={() => { setTab(item.id); setMobileMenuOpen(false); }} className="flex items-center gap-2 rounded-sm border border-[#9B8148]/40 bg-[#131924] px-3 py-3 text-left text-xs font-bold text-[#E3D6B3]">{item.icon}{item.label}</button>)}
+          {([['bingo', 'Live Bingo'], ['slot', 'Slots'], ['hilo', 'Hi-Lo'], ['lucky50', 'Lucky 50'], ['ludo', 'Ludo Habesha']] as Array<[Tab, string]>).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setMobileMenuOpen(false); }} className="rounded-sm border border-[#9B8148]/40 bg-[#131924] px-3 py-3 text-left text-xs font-bold text-[#E3D6B3]">{label}</button>)}
         </div>
       </div>}
 
@@ -574,57 +573,61 @@ export default function DanabetHome() {
       )}
 
       {/* Main Container */}
-      <main key={`${tab}-${sessionEpoch}`} className={`flex-1 w-full max-w-none px-3 sm:px-6 py-4 sm:py-6 space-y-5 pb-24 md:pb-8 animate-data-reveal ${sidebarCollapsed ? "md:ml-20 md:w-[calc(100%-5rem)]" : "md:ml-64 md:w-[calc(100%-16rem)]"}`}>
+      <main key={`${tab}-${sessionEpoch}`} className={`flex-1 w-full max-w-none px-3 sm:px-3 py-3 sm:py-4 space-y-3 pb-24 md:pb-5 animate-data-reveal ${sidebarCollapsed ? "md:ml-16 md:w-[calc(100%-4rem)]" : "md:ml-44 md:w-[calc(100%-11rem)]"}`}>
         {/* Landing hero */}
         {tab === "home" && (
-          <section className="grid min-h-[300px] lg:min-h-[350px] grid-cols-1 gap-4 overflow-hidden bg-slate-100 dark:bg-[#111a36] p-4 sm:p-8 lg:grid-cols-[1.08fr_0.92fr] lg:items-center">
-            <div className="relative z-10 max-w-xl py-5 sm:py-8">
-              <div className="mb-4 inline-flex items-center gap-2 bg-emerald-400/10 px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-300"><span className="h-2 w-2 rounded-full bg-emerald-400" />Live games · ETB payouts</div>
-              <h1 className="text-4xl font-black leading-[1.05] tracking-tight text-slate-900 dark:text-white sm:text-5xl">Play your way.<br /><span className="text-sky-700 dark:text-sky-300">Win beyond limits.</span></h1>
-              <p className="mt-4 max-w-lg text-sm leading-6 text-slate-600 dark:text-slate-300">Explore live Bingo, fast casino originals, and friendly demo games—all in one place, built for players in Ethiopia.</p>
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <button onClick={() => { setAuthMode("register"); setAuthModalOpen(true); }} className="inline-flex items-center gap-2 bg-emerald-500 px-6 py-3 text-sm font-black text-white shadow-lg shadow-emerald-950/30 hover:bg-emerald-400">Create account <span>→</span></button>
-                <button onClick={() => setTab("slot")} className="bg-[#252d4c] px-5 py-3 text-sm font-bold text-white hover:bg-[#303b60]">Try demo games</button>
+          <section className="relative grid min-h-[220px] grid-cols-1 gap-3 overflow-hidden rounded-[3px] border border-[#B3914E]/70 bg-[#0A101C] p-3 shadow-[0_10px_35px_rgba(0,0,0,.35),inset_0_0_0_1px_#e2c97a17] sm:p-4 lg:grid-cols-[.92fr_1.08fr] lg:items-stretch">
+            <div className="pointer-events-none absolute inset-0 opacity-50" style={{ backgroundImage: "radial-gradient(circle at 52% 36%, #25375055, transparent 29%), radial-gradient(circle at 50% 50%, transparent 0 38%, #c5a35014 38.2% 38.5%, transparent 38.7%), linear-gradient(125deg,#0c1422 0%,#101525 52%,#101b29 100%)" }} />
+            <div className="pointer-events-none absolute left-0 top-0 h-full w-[3px] bg-gradient-to-b from-transparent via-[#D4B459] to-transparent" />
+            <div className="relative z-10 flex flex-col justify-center px-2 py-3 sm:px-4 lg:px-5">
+              <div className="mb-2 inline-flex w-fit items-center gap-1.5 rounded-sm border border-[#B4934F]/45 bg-[#C6A64A]/[0.08] px-2 py-1 text-[8px] font-black uppercase tracking-[.18em] text-[#D9C17D]"><span className="h-1.5 w-1.5 rounded-full bg-[#77B78B] shadow-[0_0_8px_#68BC80]" />Live games · ETB payouts</div>
+              <h1 className="text-[25px] font-black leading-[1.02] tracking-tight text-[#F0E4C4] sm:text-[30px]">Play your way.<br /><span className="text-[#D8B65D]">Win beyond limits.</span></h1>
+              <p className="mt-2 max-w-md text-[10px] leading-[1.6] text-[#AAA99F] sm:text-[11px]">Explore live Bingo, fast casino originals, and friendly demo games—all in one place, built for players in Ethiopia.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button onClick={() => { setAuthMode("register"); setAuthModalOpen(true); }} className="inline-flex items-center gap-1.5 rounded-sm border border-[#D7BA68] bg-gradient-to-b from-[#20764D] to-[#10452E] px-3.5 py-2 text-[10px] font-black text-[#F3E7BE] shadow-[inset_0_1px_0_#ffffff22,0_3px_10px_#0007] transition hover:brightness-110">Create account <span>→</span></button>
+                <button onClick={() => setTab("slot")} className="rounded-sm border border-[#AF9050]/75 bg-gradient-to-b from-[#71572A] to-[#35291B] px-3.5 py-2 text-[10px] font-black text-[#F2E5BB] shadow-[inset_0_1px_0_#ffffff20] transition hover:brightness-110">Try demo games</button>
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3 self-stretch lg:min-h-[270px]">
-              <button onClick={() => setTab("bingo")} className="group relative min-h-44 overflow-hidden bg-gradient-to-br from-cyan-500 via-blue-700 to-indigo-950 p-4 text-left sm:min-h-56">
-                <div className="absolute -right-8 -top-7 h-40 w-40 rounded-full bg-sky-200/20 blur-2xl" /><BingoBallNavIcon className="relative h-12 w-12 drop-shadow-xl transition group-hover:scale-110" />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/70 to-transparent p-4 pt-12"><div className="text-lg font-black text-white sm:text-xl">Live Bingo</div><div className="mt-1 text-xs text-sky-100">Join a room <span className="ml-2">→</span></div></div>
+            <div className="relative grid min-h-[165px] grid-cols-2 gap-2 lg:min-h-0">
+              <button onClick={() => setTab("bingo")} className="group relative min-h-[165px] overflow-hidden rounded-[3px] border border-[#D0AE5D]/80 bg-[#101523] text-left shadow-[inset_0_0_0_1px_#fff3,0_8px_22px_#0007] sm:min-h-[185px]" style={{ backgroundImage: "linear-gradient(0deg,rgba(5,8,16,.96) 0%,rgba(5,8,16,.5) 31%,rgba(5,8,16,.02) 80%),url('/images/bingo-portal.jpg')", backgroundSize: "cover", backgroundPosition: "center" }}>
+                <span className="pointer-events-none absolute inset-[3px] border border-[#E5CA80]/25" /><span className="absolute right-2 top-2 rounded-sm border border-[#F0D782]/50 bg-black/45 px-1.5 py-1 text-[7px] font-black uppercase tracking-wider text-[#F1D67C]">Live</span>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060911] via-[#070b14]/90 to-transparent p-2.5 pt-10"><div className="flex items-center gap-1.5"><BingoBallNavIcon className="h-5 w-5" /><span className="text-[14px] font-black text-[#F4E8C7] sm:text-base">Live Bingo</span></div><div className="mt-0.5 text-[9px] text-[#C9BEA1]">Join a room <span className="ml-1">→</span></div></div>
               </button>
-              <button onClick={() => setTab("crash")} className="group relative min-h-44 overflow-hidden bg-gradient-to-br from-amber-400 via-orange-600 to-rose-950 p-4 text-left sm:min-h-56">
-                <div className="absolute -right-7 top-4 h-40 w-40 rounded-full bg-orange-200/20 blur-2xl" /><CrashJetNavIcon className="relative h-12 w-12 drop-shadow-xl transition group-hover:-translate-y-1 group-hover:translate-x-1" />
-                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/95 via-slate-950/70 to-transparent p-4 pt-12"><div className="text-lg font-black text-white sm:text-xl">Addis Jet</div><div className="mt-1 text-xs text-amber-100">Take off now <span className="ml-2">→</span></div></div>
+              <button onClick={() => setTab("crash")} className="group relative min-h-[165px] overflow-hidden rounded-[3px] border border-[#D0AE5D]/80 bg-[#101523] text-left shadow-[inset_0_0_0_1px_#fff3,0_8px_22px_#0007] sm:min-h-[185px]" style={{ backgroundImage: "linear-gradient(0deg,rgba(5,8,16,.96) 0%,rgba(5,8,16,.45) 31%,rgba(5,8,16,.05) 80%),url('/images/crash-bg.jpg')", backgroundSize: "cover", backgroundPosition: "center" }}>
+                <span className="pointer-events-none absolute inset-[3px] border border-[#E5CA80]/25" />
+                <div className="absolute right-3 top-2 transition group-hover:-translate-y-1 group-hover:translate-x-1"><CrashJetNavIcon className="h-10 w-10 drop-shadow-[0_0_12px_#e8be5866]" /></div>
+                <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#060911] via-[#070b14]/90 to-transparent p-2.5 pt-10"><div className="text-[14px] font-black text-[#F4E8C7] sm:text-base">Addis Jet</div><div className="mt-0.5 text-[9px] text-[#D1BE91]">Take off now <span className="ml-1">→</span></div></div>
               </button>
             </div>
+            <div className="pointer-events-none absolute bottom-0 left-1/2 hidden h-[2px] w-[46%] -translate-x-1/2 bg-gradient-to-r from-transparent via-[#D0B35F]/70 to-transparent lg:block" />
           </section>
         )}
         {tab === "home" && (
-          <section id="home-live" className={`flex flex-wrap items-center gap-3 bg-slate-100 px-4 py-3 transition-colors dark:bg-[#0f1730] sm:px-5 ${homeWinsLoading ? "animate-section-shimmer" : "animate-data-reveal"}`}>
-            <div className="flex shrink-0 items-center gap-2 border-r border-white/10 pr-4"><span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,.8)]" /><div><div className="text-xs font-black text-slate-900 dark:text-white">Recent payouts</div><div className="text-[9px] uppercase tracking-wider text-slate-500 dark:text-slate-500">Last 24 hours</div></div></div>
-            {homeWins.length ? <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto no-scrollbar">{homeWins.map((win) => <div key={win.id} className="min-w-32 bg-[#1c2646] px-3 py-2"><div className="text-[10px] font-bold text-slate-300">{win.playerLabel}</div><div className="text-[9px] text-slate-500">{win.roomName}</div><div className="mt-1 text-xs font-black text-emerald-300">{formatEtb(win.payoutAmount)}</div></div>)}</div> : <div className="text-xs text-slate-600 dark:text-slate-400">No recent Crash payouts to show yet. Be the first to play a round.</div>}
+          <section id="home-live" className={`flex min-h-[46px] flex-wrap items-center gap-2 rounded-[3px] border border-[#9A8048]/40 bg-[#0B111C] px-2.5 py-1.5 shadow-[inset_0_0_0_1px_#ffffff08] transition-colors sm:px-3 ${homeWinsLoading ? "animate-section-shimmer" : "animate-data-reveal"}`}>
+            <div className="flex shrink-0 items-center gap-2 border-r border-[#B99653]/25 pr-3"><span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,.8)]" /><div><div className="text-[10px] font-black text-[#E6D8AF]">Recent payouts</div><div className="text-[7px] uppercase tracking-wider text-[#8C846F]">Last 24 hours</div></div></div>
+            {homeWins.length ? <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto no-scrollbar">{homeWins.map((win) => <div key={win.id} className="min-w-[118px] rounded-sm border border-[#988044]/25 bg-gradient-to-br from-[#171b27] to-[#111521] px-2 py-1"><div className="text-[10px] font-bold text-slate-300">{win.playerLabel}</div><div className="text-[9px] text-slate-500">{win.roomName}</div><div className="mt-1 text-xs font-black text-emerald-300">{formatEtb(win.payoutAmount)}</div></div>)}</div> : <div className="text-xs text-slate-600 dark:text-slate-400">No recent Crash payouts to show yet. Be the first to play a round.</div>}
           </section>
         )}
         {tab === "home" && (
           <>
-            <section id="home-games" className="space-y-3">
-              <div className="flex items-end justify-between gap-3"><div><div className="text-[10px] font-black uppercase tracking-[0.22em] text-sky-700 dark:text-sky-300">Find your next favorite</div><h2 className="mt-1 text-xl font-black text-slate-900 dark:text-white sm:text-2xl">Popular games</h2></div><button onClick={() => setTab("bingo")} className="text-xs font-bold text-sky-700 hover:text-slate-950 dark:text-sky-300 dark:hover:text-white">Browse games →</button></div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
+            <section id="home-games" className="space-y-2">
+              <div className="flex items-end justify-between gap-3"><div><div className="text-[8px] font-black uppercase tracking-[0.2em] text-[#B29B5D]">Find your next favorite</div><h2 className="mt-0.5 text-lg font-black text-[#E8DDC0] sm:text-xl">Popular games <span className="ml-1 text-[#B69750]">✧</span></h2></div><button onClick={() => setTab("bingo")} className="text-[9px] font-bold text-[#C0A65C] transition hover:text-[#F3E4B6]">Browse games <span className="ml-1">→</span></button></div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
                 {([
-                  { id: "slot" as const, title: "Slots", subtitle: "Spin & explore", icon: <Slot777NavIcon className="h-12 w-14" />, paint: "from-fuchsia-500/35 to-violet-950" },
-                  { id: "crash" as const, title: "Addis Jet", subtitle: "Cash out in time", icon: <CrashJetNavIcon className="h-12 w-14" />, paint: "from-orange-400/40 to-rose-950" },
-                  { id: "mines" as const, title: "Mines", subtitle: "Find the gems", icon: <MinesBombNavIcon className="h-12 w-14" />, paint: "from-emerald-400/35 to-teal-950" },
-                  { id: "keno" as const, title: "Keno", subtitle: "Pick your numbers", icon: <KenoGridNavIcon className="h-12 w-14" />, paint: "from-sky-400/35 to-blue-950" },
-                  { id: "bingo" as const, title: "Bingo Hall", subtitle: "Live rooms", icon: <BingoBallNavIcon className="h-12 w-14" />, paint: "from-rose-400/35 to-red-950" },
-                  { id: "ludo" as const, title: "Ludo Habesha", subtitle: "Play with friends", icon: <Dices className="h-12 w-12 text-[#FCDD09]" />, paint: "from-emerald-400/35 via-[#1B3B28] to-amber-950" },
-                ]).map((game) => <button key={game.id} onClick={() => setTab(game.id)} className={`group relative min-h-36 overflow-hidden bg-gradient-to-br ${game.paint} p-4 text-left transition hover:-translate-y-0.5 hover:brightness-110`}>
-                  <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-white/10 blur-2xl" /><div className="relative transition group-hover:scale-105">{game.icon}</div><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#10172d] to-transparent p-3 pt-8"><div className="font-black text-white">{game.title}</div><div className="text-[11px] text-slate-300">{game.subtitle}</div></div>
+                  { id: "slot" as const, title: "Slots", subtitle: "Spin & explore", icon: <Slot777NavIcon className="h-8 w-10" />, paint: "from-[#4c183c] to-[#120d1b]" },
+                  { id: "crash" as const, title: "Addis Jet", subtitle: "Cash out in time", icon: <CrashJetNavIcon className="h-8 w-10" />, paint: "from-[#59371e] to-[#111725]", image: "/images/crash-bg.jpg" },
+                  { id: "mines" as const, title: "Mines", subtitle: "Find the gems", icon: <MinesBombNavIcon className="h-8 w-10" />, paint: "from-[#155044] to-[#0c1420]", image: "/images/mines-bg.jpg" },
+                  { id: "keno" as const, title: "Keno", subtitle: "Pick your numbers", icon: <KenoGridNavIcon className="h-8 w-10" />, paint: "from-[#183b60] to-[#0b1422]" },
+                  { id: "bingo" as const, title: "Bingo Hall", subtitle: "Live rooms", icon: <BingoBallNavIcon className="h-8 w-10" />, paint: "from-[#352044] to-[#101420]", image: "/images/bingo-portal.jpg" },
+                  { id: "ludo" as const, title: "Ludo Habesha", subtitle: "Play with friends", icon: <Dices className="h-8 w-8 text-[#E8C667]" />, paint: "from-[#234430] via-[#18261e] to-[#302514]" },
+                ]).map((game) => <button key={game.id} onClick={() => setTab(game.id)} className={`group relative min-h-[94px] overflow-hidden rounded-[3px] border border-[#B09251]/65 bg-gradient-to-br ${game.paint} p-2.5 text-left shadow-[inset_0_0_0_1px_#ffffff10,0_5px_14px_#0005] transition hover:-translate-y-0.5 hover:border-[#E2C777] hover:brightness-110 sm:min-h-[86px]`} style={game.image ? { backgroundImage: `linear-gradient(0deg,rgba(5,8,16,.95),rgba(5,8,16,.1)),url(${game.image})`, backgroundSize: "cover", backgroundPosition: "center" } : undefined}>
+                  <div className="pointer-events-none absolute inset-[3px] border border-[#E4CD8A]/20" /><div className="relative transition group-hover:scale-105">{game.icon}</div><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#080c14] via-[#080c14]/85 to-transparent px-2.5 pb-1.5 pt-5"><div className="text-[11px] font-black text-[#F0E6CA]">{game.title}</div><div className="text-[8px] text-[#B8AF9B]">{game.subtitle}</div></div>
                 </button>)}
               </div>
             </section>
-            <section id="home-favorites" className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-              <div className="bg-slate-100 dark:bg-[#171f3a] p-5 sm:p-6"><div className="flex items-center justify-between"><div><div className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-700 dark:text-emerald-300">Play at your pace</div><h2 className="mt-1 text-lg font-black text-slate-900 dark:text-white">Demo games, zero pressure</h2></div><Zap className="h-6 w-6 text-amber-300" /></div><p className="mt-2 max-w-xl text-xs leading-5 text-slate-600 dark:text-slate-300">Try the controls, explore the games, and get comfortable before choosing how you want to play.</p><button onClick={() => setTab("slot")} className="mt-4 bg-sky-600 px-4 py-2 text-xs font-black text-white hover:bg-sky-500">Explore demo games →</button></div>
-              <div className="bg-slate-100 dark:bg-[#171f3a] p-5"><div className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-700 dark:text-amber-300">Player essentials</div><div className="mt-3 grid grid-cols-2 gap-2"><button onClick={() => setTab("wallet")} className="bg-[#222b49] p-3 text-left text-xs font-bold text-white hover:bg-[#2a3658]">ETB Wallet<span className="mt-1 block text-[10px] font-normal text-slate-400">Deposits &amp; withdrawals</span></button><button onClick={() => setTab("account")} className="bg-[#222b49] p-3 text-left text-xs font-bold text-white hover:bg-[#2a3658]">Your Account<span className="mt-1 block text-[10px] font-normal text-slate-400">Profile &amp; verification</span></button></div></div>
+            <section id="home-favorites" className="grid gap-2.5 lg:grid-cols-[1.25fr_0.75fr]">
+              <div className="relative overflow-hidden rounded-[3px] border border-[#A78C4D]/50 bg-[#0D1420] p-3 shadow-[inset_0_0_0_1px_#ffffff08] sm:p-3.5"><div className="flex items-center justify-between"><div><div className="text-[8px] font-black uppercase tracking-[0.18em] text-[#BDA35C]">Play at your pace</div><h2 className="mt-0.5 text-sm font-black text-[#E8DEC4]">Demo games, zero pressure</h2></div><Zap className="h-5 w-5 text-[#D8B65A]" /></div><p className="mt-1 max-w-xl text-[9px] leading-4 text-[#AAA99F]">Try the controls, explore the games, and get comfortable before choosing how you want to play.</p><button onClick={() => setTab("slot")} className="mt-2 rounded-sm border border-[#B99A54]/55 bg-gradient-to-b from-[#59482A] to-[#292317] px-3 py-1.5 text-[9px] font-black text-[#E6D8B1] transition hover:brightness-110">Explore demo games →</button></div>
+              <div className="rounded-[3px] border border-[#A78C4D]/50 bg-[#0D1420] p-3 shadow-[inset_0_0_0_1px_#ffffff08] sm:p-3.5"><div className="text-[8px] font-black uppercase tracking-[0.18em] text-[#BDA35C]">Player essentials</div><div className="mt-2 grid grid-cols-2 gap-1.5"><button onClick={() => setTab("wallet")} className="rounded-sm border border-[#A78C4D]/35 bg-gradient-to-br from-[#2d281d] to-[#171a22] p-2 text-left text-[10px] font-bold text-[#E7DDBF] transition hover:border-[#E2C777]">ETB Wallet<span className="mt-0.5 block text-[8px] font-normal text-[#9E9A8E]">Deposits &amp; withdrawals</span></button><button onClick={() => setTab("account")} className="rounded-sm border border-[#A78C4D]/35 bg-gradient-to-br from-[#2d281d] to-[#171a22] p-2 text-left text-[10px] font-bold text-[#E7DDBF] transition hover:border-[#E2C777]">Your Account<span className="mt-0.5 block text-[8px] font-normal text-[#9E9A8E]">Profile &amp; verification</span></button></div></div>
             </section>
           </>
         )}
@@ -922,31 +925,28 @@ export default function DanabetHome() {
         </div>
       )}
 
-      {/* Clean brand and policy footer — deliberately no coin-wallet strip */}
-      <footer className={`mt-8 w-full border-t border-slate-300 bg-slate-100 dark:border-white/[0.08] text-slate-700 dark:bg-[#151b34] dark:text-slate-200 pb-20 md:pb-8 ${sidebarCollapsed ? "md:ml-20 md:w-[calc(100%-5rem)]" : "md:ml-64 md:w-[calc(100%-16rem)]"}`}>
-        <div className="mx-auto max-w-[1500px] px-5 py-9 sm:px-8 lg:px-10">
-          <div className="grid gap-9 border-b border-slate-300 dark:border-white/[0.12] pb-8 sm:grid-cols-2 lg:grid-cols-[1.5fr_0.8fr_0.9fr_0.8fr]">
-            <div className="space-y-4">
-              <button onClick={() => setTab("home")} className="flex items-center gap-2 text-left"><WingedGoldCrest className="h-10 w-12" /><span className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">DANABET</span></button>
-              <p className="max-w-md text-sm leading-6 text-slate-600 dark:text-slate-400">A home for live games and quick-play originals. Explore the experience, learn the rules, and play responsibly.</p>
-              <div className="space-y-2 text-sm text-slate-700 dark:text-slate-300"><a className="flex items-center gap-2 hover:text-slate-950 dark:hover:text-white" href="mailto:support@danabet.et"><span className="text-sky-300">✉</span> support@danabet.et</a><span className="flex items-center gap-2"><span className="text-sky-300">⌖</span> Addis Ababa, Ethiopia</span></div>
-              <div className="flex gap-2 pt-1"><a href="https://t.me/" aria-label="Telegram" className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300 text-slate-600 dark:border-white/15 dark:text-slate-300 hover:border-sky-300 hover:text-sky-300">➤</a><a href="https://instagram.com/" aria-label="Instagram" className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300 text-slate-600 dark:border-white/15 dark:text-slate-300 hover:border-sky-300 hover:text-sky-300">◎</a><a href="https://x.com/" aria-label="X" className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300 text-slate-600 dark:border-white/15 dark:text-slate-300 hover:border-sky-300 hover:text-sky-300">𝕏</a></div>
+      {/* Gilded low-profile site footer */}
+      <footer className={`relative mt-3 w-full border-t border-[#A88B4A]/50 bg-[#090E18] text-[#BDB5A1] pb-20 md:pb-3 ${sidebarCollapsed ? "md:ml-16 md:w-[calc(100%-4rem)]" : "md:ml-44 md:w-[calc(100%-11rem)]"}`}>
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#E0C574] to-transparent" />
+        <div className="pointer-events-none absolute left-1/2 top-0 h-2 w-20 -translate-x-1/2 border-x border-b border-[#C6A451]/65 [clip-path:polygon(0_0,100%_0,83%_100%,17%_100%)]" />
+        <div className="mx-auto max-w-[1500px] px-4 py-5 sm:px-6 sm:py-6">
+          <div className="grid gap-5 border-b border-[#AF9251]/20 pb-4 sm:grid-cols-2 lg:grid-cols-[1.55fr_0.7fr_0.9fr_0.7fr] lg:gap-8">
+            <div className="space-y-2">
+              <button onClick={() => setTab("home")} className="flex items-center gap-1.5 text-left"><WingedGoldCrest className="h-7 w-8" /><span className="text-[15px] font-black tracking-[.12em] text-[#E9D9A9]">DANABET</span></button>
+              <p className="max-w-sm text-[9px] leading-4 text-[#8E8B82]">A home for live games and quick-play originals. Explore, learn the rules, and play responsibly.</p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-[#A9A28F]"><a className="hover:text-[#E8D39A]" href="mailto:support@danabet.et">✉ support@danabet.et</a><span>⌖ Addis Ababa, Ethiopia</span></div>
+              <div className="flex gap-1.5 pt-0.5"><a href="https://t.me/" aria-label="Telegram" className="flex h-6 w-6 items-center justify-center rounded-full border border-[#AF9251]/35 text-[10px] text-[#BFA968] hover:border-[#E0C574] hover:text-[#F2E5BB]">➤</a><a href="https://instagram.com/" aria-label="Instagram" className="flex h-6 w-6 items-center justify-center rounded-full border border-[#AF9251]/35 text-[10px] text-[#BFA968] hover:border-[#E0C574] hover:text-[#F2E5BB]">◎</a><a href="https://x.com/" aria-label="X" className="flex h-6 w-6 items-center justify-center rounded-full border border-[#AF9251]/35 text-[9px] text-[#BFA968] hover:border-[#E0C574] hover:text-[#F2E5BB]">𝕏</a></div>
             </div>
-            <div><h3 className="mb-4 text-xs font-black uppercase tracking-[0.14em] text-slate-900 dark:text-white">Danabet</h3><ul className="space-y-3 text-sm text-slate-600 dark:text-slate-400"><li><button onClick={() => setTab("home")} className="hover:text-slate-950 dark:hover:text-white">Home</button></li><li><button onClick={() => setPromoOpen(true)} className="hover:text-slate-950 dark:hover:text-white">Promotions</button></li><li><button onClick={() => setTab("wallet")} className="hover:text-slate-950 dark:hover:text-white">Wallet</button></li><li><button onClick={() => setTab("account")} className="hover:text-slate-950 dark:hover:text-white">My account</button></li></ul></div>
-            <div><h3 className="mb-4 text-xs font-black uppercase tracking-[0.14em] text-slate-900 dark:text-white">Resources</h3><ul className="space-y-3 text-sm text-slate-600 dark:text-slate-400"><li><button onClick={() => setPolicyModal("responsible")} className="hover:text-slate-950 dark:hover:text-white">Responsible gaming</button></li><li><button onClick={() => setPolicyModal("fairness")} className="hover:text-slate-950 dark:hover:text-white">Game rules &amp; fairness</button></li><li><a href="mailto:support@danabet.et" className="hover:text-slate-950 dark:hover:text-white">Contact support</a></li><li><button onClick={() => setTab("bingo")} className="hover:text-slate-950 dark:hover:text-white">Live games</button></li></ul></div>
-            <div><h3 className="mb-4 text-xs font-black uppercase tracking-[0.14em] text-slate-900 dark:text-white">Legal</h3><ul className="space-y-3 text-sm text-slate-600 dark:text-slate-400"><li><button onClick={() => setPolicyModal("terms")} className="hover:text-slate-950 dark:hover:text-white">Terms of service</button></li><li><button onClick={() => setPolicyModal("privacy")} className="hover:text-slate-950 dark:hover:text-white">Privacy policy</button></li><li><button onClick={() => setPolicyModal("responsible")} className="hover:text-slate-950 dark:hover:text-white">18+ / Play responsibly</button></li></ul></div>
+            <div><h3 className="mb-2 text-[8px] font-black uppercase tracking-[.18em] text-[#D5BD79]">Danabet</h3><ul className="space-y-1.5 text-[9px] text-[#A8A397]"><li><button onClick={() => setTab("home")} className="hover:text-[#F0E2BB]">Home</button></li><li><button onClick={() => setPromoOpen(true)} className="hover:text-[#F0E2BB]">Promotions</button></li><li><button onClick={() => setTab("wallet")} className="hover:text-[#F0E2BB]">Wallet</button></li><li><button onClick={() => setTab("account")} className="hover:text-[#F0E2BB]">My account</button></li></ul></div>
+            <div><h3 className="mb-2 text-[8px] font-black uppercase tracking-[.18em] text-[#D5BD79]">Resources</h3><ul className="space-y-1.5 text-[9px] text-[#A8A397]"><li><button onClick={() => setPolicyModal("responsible")} className="hover:text-[#F0E2BB]">Responsible gaming</button></li><li><button onClick={() => setPolicyModal("fairness")} className="hover:text-[#F0E2BB]">Game rules &amp; fairness</button></li><li><a href="mailto:support@danabet.et" className="hover:text-[#F0E2BB]">Contact support</a></li><li><button onClick={() => setTab("bingo")} className="hover:text-[#F0E2BB]">Live games</button></li></ul></div>
+            <div><h3 className="mb-2 text-[8px] font-black uppercase tracking-[.18em] text-[#D5BD79]">Legal</h3><ul className="space-y-1.5 text-[9px] text-[#A8A397]"><li><button onClick={() => setPolicyModal("terms")} className="hover:text-[#F0E2BB]">Terms of service</button></li><li><button onClick={() => setPolicyModal("privacy")} className="hover:text-[#F0E2BB]">Privacy policy</button></li><li><button onClick={() => setPolicyModal("responsible")} className="hover:text-[#F0E2BB]">18+ / Play responsibly</button></li></ul></div>
           </div>
-          <div className="grid gap-3 border-b border-slate-300 dark:border-white/[0.12] py-6 sm:grid-cols-3">
-            <div className="flex items-center gap-3 bg-slate-200 dark:bg-[#202744] px-4 py-3"><span className="text-2xl">18+</span><div><div className="text-sm font-black text-slate-900 dark:text-white">Responsible Play</div><div className="text-[10px] text-slate-600 dark:text-slate-400">Adults only</div></div></div>
-            <div className="flex items-center gap-3 bg-slate-200 dark:bg-[#202744] px-4 py-3"><ShieldCheck className="h-7 w-7 text-emerald-300" /><div><div className="text-sm font-black text-slate-900 dark:text-white">Provably Fair</div><div className="text-[10px] text-slate-600 dark:text-slate-400">Transparent game outcomes</div></div></div>
-            <div className="flex items-center gap-3 bg-slate-200 dark:bg-[#202744] px-4 py-3"><Lock className="h-7 w-7 text-sky-300" /><div><div className="text-sm font-black text-slate-900 dark:text-white">Secure Play</div><div className="text-[10px] text-slate-600 dark:text-slate-400">Protected account sessions</div></div></div>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-5 text-xs text-slate-600 dark:text-slate-500"><span>© {new Date().getFullYear()} Danabet. All rights reserved.</span><span>Play responsibly. 18+ only.</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-[8px] text-[#77766F]"><span>© {new Date().getFullYear()} Danabet. All rights reserved.</span><span className="font-semibold uppercase tracking-[.12em]">Play responsibly · 18+ only</span></div>
         </div>
       </footer>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#07090F]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-6">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#080D17]/95 backdrop-blur-xl border-t border-[#B99653]/35 grid grid-cols-6">
         {navItems.map((n) => (
           <button
             key={n.id}
