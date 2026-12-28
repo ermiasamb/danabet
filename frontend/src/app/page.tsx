@@ -15,6 +15,7 @@ import { MinesGame } from "@/components/MinesGame";
 import { KenoGame } from "@/components/KenoGame";
 import { WalletPanel } from "@/components/WalletPanel";
 import { GameModeSwitcher } from "@/components/GameModeSwitcher";
+import { LudoGame } from "@/components/LudoGame";
 import {
   WingedGoldCrest,
   BingoBallNavIcon,
@@ -29,7 +30,7 @@ import {
   FlagET,
 } from "@/components/NavIcons";
 
-type Tab = "home" | "bingo" | "slot" | "crash" | "mines" | "keno" | "hilo" | "lucky50" | "wallet" | "account";
+type Tab = "home" | "bingo" | "slot" | "crash" | "mines" | "keno" | "hilo" | "lucky50" | "ludo" | "wallet" | "account";
 
 interface UserProfile {
   id: string;
@@ -175,7 +176,7 @@ export default function DanabetHome() {
   }, [refreshProfile, applyTheme]);
 
   useEffect(() => {
-    gameAudio.setScene(tab === "home" ? "bingo" : tab);
+    gameAudio.setScene(tab === "home" || tab === "ludo" ? "bingo" : tab);
   }, [tab]);
 
   useEffect(() => {
@@ -287,6 +288,7 @@ export default function DanabetHome() {
     { id: "crash", label: "Crash", icon: <Zap className="w-4 h-4" /> },
     { id: "mines", label: "Mines", icon: <Gamepad2 className="w-4 h-4" /> },
     { id: "keno", label: "Keno", icon: <Dices className="w-4 h-4" /> },
+    { id: "ludo", label: "Ludo", icon: <Dices className="w-4 h-4 text-amber-500" /> },
     { id: "wallet", label: t(locale, "navWallet"), icon: <Wallet className="w-4 h-4" /> },
   ];
 
@@ -400,6 +402,7 @@ export default function DanabetHome() {
             { id: "keno" as const, label: "Keno", icon: <KenoGridNavIcon className="w-5 h-5" /> },
             { id: "hilo" as const, label: "Hi-Lo", icon: <HiLoNavIcon className="w-5 h-5" /> },
             { id: "lucky50" as const, label: "Lucky 50", icon: <Lucky50NavIcon className="w-5 h-5" /> },
+            { id: "ludo" as const, label: "Ludo Habesha", icon: <Dices className="w-5 h-5 text-[#FCDD09]" /> },
           ]).map((item) => <button key={item.id} onClick={() => setTab(item.id)} title={sidebarCollapsed ? item.label : undefined}
             className={`mb-1 flex w-full items-center gap-3 px-3 py-2.5 text-left text-[13px] font-semibold transition ${tab === item.id ? "bg-[#273456] text-sky-200" : "text-slate-700 hover:bg-slate-200 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-white/[0.05] dark:hover:text-white"} ${sidebarCollapsed ? "justify-center px-1" : ""}`}>
             <span className="flex w-5 justify-center">{item.icon}</span>{!sidebarCollapsed && item.label}
@@ -536,7 +539,7 @@ export default function DanabetHome() {
       </header>
       {mobileMenuOpen && <div className="md:hidden fixed inset-x-0 top-[58px] z-40 border-b border-slate-200 bg-white p-3 shadow-2xl dark:border-white/10 dark:bg-[#171d37]">
         <div className="grid grid-cols-2 gap-2">{navItems.map((item) => <button key={item.id} onClick={() => { setTab(item.id); setMobileMenuOpen(false); }} className="flex items-center gap-2 bg-slate-100 px-3 py-3 text-left text-xs font-bold text-slate-800 dark:bg-[#222b49] dark:text-white">{item.icon}{item.label}</button>)}
-          {([['bingo', 'Live Bingo'], ['slot', 'Slots'], ['hilo', 'Hi-Lo'], ['lucky50', 'Lucky 50']] as Array<[Tab, string]>).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setMobileMenuOpen(false); }} className="bg-slate-100 px-3 py-3 text-left text-xs font-bold text-slate-800 dark:bg-[#222b49] dark:text-white">{label}</button>)}
+          {([['bingo', 'Live Bingo'], ['slot', 'Slots'], ['hilo', 'Hi-Lo'], ['lucky50', 'Lucky 50'], ['ludo', 'Ludo Habesha']] as Array<[Tab, string]>).map(([id, label]) => <button key={id} onClick={() => { setTab(id); setMobileMenuOpen(false); }} className="bg-slate-100 px-3 py-3 text-left text-xs font-bold text-slate-800 dark:bg-[#222b49] dark:text-white">{label}</button>)}
         </div>
       </div>}
 
@@ -613,6 +616,7 @@ export default function DanabetHome() {
                   { id: "mines" as const, title: "Mines", subtitle: "Find the gems", icon: <MinesBombNavIcon className="h-12 w-14" />, paint: "from-emerald-400/35 to-teal-950" },
                   { id: "keno" as const, title: "Keno", subtitle: "Pick your numbers", icon: <KenoGridNavIcon className="h-12 w-14" />, paint: "from-sky-400/35 to-blue-950" },
                   { id: "bingo" as const, title: "Bingo Hall", subtitle: "Live rooms", icon: <BingoBallNavIcon className="h-12 w-14" />, paint: "from-rose-400/35 to-red-950" },
+                  { id: "ludo" as const, title: "Ludo Habesha", subtitle: "Play with friends", icon: <Dices className="h-12 w-12 text-[#FCDD09]" />, paint: "from-emerald-400/35 via-[#1B3B28] to-amber-950" },
                 ]).map((game) => <button key={game.id} onClick={() => setTab(game.id)} className={`group relative min-h-36 overflow-hidden bg-gradient-to-br ${game.paint} p-4 text-left transition hover:-translate-y-0.5 hover:brightness-110`}>
                   <div className="absolute -right-4 -top-4 h-24 w-24 rounded-full bg-white/10 blur-2xl" /><div className="relative transition group-hover:scale-105">{game.icon}</div><div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#10172d] to-transparent p-3 pt-8"><div className="font-black text-white">{game.title}</div><div className="text-[11px] text-slate-300">{game.subtitle}</div></div>
                 </button>)}
@@ -652,6 +656,8 @@ export default function DanabetHome() {
         )}
 
         {(tab === "bingo" || tab === "slot" || tab === "lucky50") && <GameModeSwitcher mode={gameMode} onChange={setGameMode} demoBalance={demoBalance} walletSpendable={wallet?.spendable ?? 0} token={token} allowedModes={tab === "slot" ? ["demo"] : ["real"]} onRequireAuth={() => setAuthModalOpen(true)} />}
+
+        {tab === "ludo" && <LudoGame />}
 
         {tab === "bingo" && (
           <BingoHall
@@ -940,7 +946,7 @@ export default function DanabetHome() {
       </footer>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#07090F]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-5">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#07090F]/95 backdrop-blur-xl border-t border-slate-200 dark:border-white/[0.08] grid grid-cols-6">
         {navItems.map((n) => (
           <button
             key={n.id}
@@ -970,13 +976,13 @@ export default function DanabetHome() {
                 <span className="absolute inset-[-10px] rounded-[2.4rem] border border-sky-300/35 animate-loader-orbit dark:border-sky-300/20" />
                 <span className="absolute inset-3 rounded-[1.4rem] bg-gradient-to-br from-sky-300/20 to-violet-400/10 blur-md animate-pulse" />
                 <span className="relative z-10 animate-loader-float drop-shadow-[0_8px_18px_rgba(14,165,233,.28)]">
-                  {tab === "bingo" ? <BingoBallNavIcon className="h-14 w-14" /> : tab === "slot" ? <Slot777NavIcon className="h-14 w-16" /> : tab === "crash" ? <CrashJetNavIcon className="h-14 w-14" /> : tab === "mines" ? <MinesBombNavIcon className="h-14 w-14" /> : tab === "keno" ? <KenoGridNavIcon className="h-14 w-14" /> : tab === "hilo" ? <HiLoNavIcon className="h-14 w-14" /> : tab === "lucky50" ? <Lucky50NavIcon className="h-14 w-14" /> : tab === "wallet" ? <Wallet className="h-11 w-11 text-emerald-500 dark:text-emerald-300" /> : <WingedGoldCrest className="h-14 w-16" />}
+                  {tab === "bingo" ? <BingoBallNavIcon className="h-14 w-14" /> : tab === "slot" ? <Slot777NavIcon className="h-14 w-16" /> : tab === "crash" ? <CrashJetNavIcon className="h-14 w-14" /> : tab === "mines" ? <MinesBombNavIcon className="h-14 w-14" /> : tab === "keno" ? <KenoGridNavIcon className="h-14 w-14" /> : tab === "hilo" ? <HiLoNavIcon className="h-14 w-14" /> : tab === "lucky50" ? <Lucky50NavIcon className="h-14 w-14" /> : tab === "ludo" ? <Dices className="h-12 w-12 text-[#FCDD09]" /> : tab === "wallet" ? <Wallet className="h-11 w-11 text-emerald-500 dark:text-emerald-300" /> : <WingedGoldCrest className="h-14 w-16" />}
                 </span>
                 <span className="absolute -right-1 top-3 h-2.5 w-2.5 rounded-full bg-amber-300 shadow-[0_0_14px_rgba(252,211,77,.8)] animate-loader-dot" />
                 <span className="absolute -bottom-1 left-4 h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_12px_rgba(110,231,183,.9)] animate-loader-dot [animation-delay:-.7s]" />
               </div>
               <div className="text-[9px] font-black uppercase tracking-[0.28em] text-sky-700 dark:text-sky-300">Preparing your next game</div>
-              <h2 className="mt-2 text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-white sm:text-3xl">{tab === "home" ? "Danabet home" : tab === "lucky50" ? "Lucky 50" : tab === "hilo" ? "Hi-Lo" : tab === "wallet" ? "Your wallet" : tab === "account" ? "Your account" : tab === "bingo" ? "Live Bingo" : tab === "slot" ? "Slots" : tab === "crash" ? "Addis Jet" : tab === "mines" ? "Mines" : "Keno"}</h2>
+              <h2 className="mt-2 text-2xl font-black capitalize tracking-tight text-slate-900 dark:text-white sm:text-3xl">{tab === "home" ? "Danabet home" : tab === "lucky50" ? "Lucky 50" : tab === "hilo" ? "Hi-Lo" : tab === "wallet" ? "Your wallet" : tab === "account" ? "Your account" : tab === "bingo" ? "Live Bingo" : tab === "slot" ? "Slots" : tab === "crash" ? "Addis Jet" : tab === "mines" ? "Mines" : tab === "ludo" ? "Ludo Habesha" : "Keno"}</h2>
               <p className="mt-2 max-w-sm text-xs leading-5 text-slate-500 dark:text-slate-400">Connecting to live rooms, syncing game data, and getting your controls ready.</p>
             </div>
             <div className="mt-8">
